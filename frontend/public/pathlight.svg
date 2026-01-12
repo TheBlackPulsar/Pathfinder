@@ -1,0 +1,31 @@
+<svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="pathGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#00A8E8;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#3EDBF0;stop-opacity:1" />
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+        <feGaussianBlur in="SourceGraphic" stdDeviation="2" result="blur"></feGaussianBlur>
+        <feFlood flood-color="#FFD700" flood-opacity="0.6" result="flood"></feFlood>
+        <feComposite in="flood" in2="blur" operator="atop" result="composite"></feComposite>
+        <feMerge>
+            <feMergeNode in="composite"></feMergeNode>
+            <feMergeNode in="SourceGraphic"></feMergeNode>
+        </feMerge>
+    </filter>
+  </defs>
+
+  
+<circle cx="16" cy="16" r="15" fill="#0B132B" stroke="#00A8E8" stroke-width="1"/>
+
+  
+<path d="M6 10 L16 16 L6 22" stroke="url(#pathGradient)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  
+<path d="M8 8 L16 16 L8 24" stroke="url(#pathGradient)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  
+<path d="M10 6 L16 16 L10 26" stroke="url(#pathGradient)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  
+  
+<circle cx="16" cy="16" r="4" fill="#FFD700" filter="url(#glow)"/>
+
+</svg>
