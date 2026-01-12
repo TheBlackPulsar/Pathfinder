@@ -53,6 +53,43 @@ def generate_data():
         return {"status": "success", "message": msg}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Fehler bei der Datengenerierung: {str(e)}")
+
+@router.post("/shap_values")
+def shap_route(data: dict, model_type: str = "scout"):
+    """
+    data: Erwartet ein Dictionary der Features, z.B. {"price": 100, ...}
+    """
+    try:
+        # Wir zwingen Pandas, das Dictionary als eine Zeile (Row) zu interpretieren
+        input_df = pd.DataFrame([data])
+        
+        # DEBUG-PRINT: Schau in dein Terminal, was hier ausgegeben wird!
+        print(f"Empfangene Spalten: {input_df.columns.tolist()}")
+        
+        return ai.get_shap_values(input_df, model_type)
+    except Exception as e:
+        # Wir geben den Fehler detaillierter zurück
+        raise HTTPException(status_code=400, detail=f"Datenformat-Fehler: {str(e)}")
+    
+@router.post("/anchors")
+def anchor_route(data: dict, model_type: str = "scout"):
+    try:
+        if not os.path.exists(DATA_FILE):
+            raise HTTPException(status_code=404, detail="Datenbasis fehlt")
+            
+        df_all = pd.read_csv(DATA_FILE)
+        
+        # Für den Judge brauchen wir das Expert-Dataset als Referenz
+        if model_type == "judge":
+            df_ref = ai._generate_expert_dataset(df_all, iterations=500)
+        else:
+            df_ref = df_all
+            
+        input_df = pd.DataFrame([data])
+        return ai.get_anchor_explanation(input_df, model_type, df_ref)
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Anchor-Fehler: {str(e)}")
     
 @router.get("/proposals/{part_id}")
 def scout_route(part_id: int):
@@ -89,23 +126,6 @@ def confusion_route(model_type: str = "scout"):
         "matrix": metrics[model_type]
     }
 
-@router.post("/shap_values")
-def shap_route(data: dict, model_type: str = "scout"):
-    """
-    data: Erwartet ein Dictionary der Features, z.B. {"price": 100, ...}
-    """
-    try:
-        # Wir zwingen Pandas, das Dictionary als eine Zeile (Row) zu interpretieren
-        input_df = pd.DataFrame([data])
-        
-        # DEBUG-PRINT: Schau in dein Terminal, was hier ausgegeben wird!
-        print(f"Empfangene Spalten: {input_df.columns.tolist()}")
-        
-        return ai.get_shap_values(input_df, model_type)
-    except Exception as e:
-        # Wir geben den Fehler detaillierter zurück
-        raise HTTPException(status_code=400, detail=f"Datenformat-Fehler: {str(e)}")
-    
 @router.get("/sample_data")
 def sample_data_route(model_type: str = "scout"):
     try:
@@ -137,23 +157,3 @@ def sample_data_route(model_type: str = "scout"):
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-    
-@router.post("/anchors")
-def anchor_route(data: dict, model_type: str = "scout"):
-    try:
-        if not os.path.exists(DATA_FILE):
-            raise HTTPException(status_code=404, detail="Datenbasis fehlt")
-            
-        df_all = pd.read_csv(DATA_FILE)
-        
-        # Für den Judge brauchen wir das Expert-Dataset als Referenz
-        if model_type == "judge":
-            df_ref = ai._generate_expert_dataset(df_all, iterations=500)
-        else:
-            df_ref = df_all
-            
-        input_df = pd.DataFrame([data])
-        return ai.get_anchor_explanation(input_df, model_type, df_ref)
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Anchor-Fehler: {str(e)}")
