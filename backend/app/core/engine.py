@@ -7,7 +7,7 @@ from sklearn.ensemble import RandomForestClassifier
 from tqdm import tqdm
 import shap
 from sklearn.metrics import confusion_matrix
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import train_test_split, cross_val_score
 from sklearn.tree import DecisionTreeRegressor, export_text
 import re
 
@@ -33,30 +33,22 @@ class SupplyChainAI:
         return joblib.load(path) if os.path.exists(path) else None
 
     def train(self, csv_path):
-        print("\n--- Starte KI-Training Pipeline ---")
+        print("\n--- Starte KI-Training Pipeline mit Cross-Validation ---")
         df = pd.read_csv(csv_path)
         
         # --- 1. Scout Training (Lokale Ebene) ---
-        print(f"Schritt 1/2: Scout wird auf {len(df)} Lieferanten trainiert...")
+        print(f"Schritt 1/2: Scout Training & Validierung...")
         
         def calculate_balanced_label(row):
-            # 1. Hard-Stop Risiko
             if row['country_risk'] > 0.7: return 0
-            
-            # 2. Punktesystem (Normalisiert auf 0 bis 1)
-            # Risiko (niedrig ist besser)
             risk_score = (1 - row['country_risk']) * 0.5
-            # Preis (niedrig ist besser, Annahme max 1000)
             price_score = (1 - (row['price'] / 1000)) * 0.3
-            # Zuverlässigkeit (hoch ist besser)
             rel_score = row['reliability'] * 0.15
-            # CO2 (niedrig ist besser, Annahme max 50)
             co2_score = (1 - (row['co2_per_unit'] / 50)) * 0.05
-            
             total = risk_score + price_score + rel_score + co2_score
-            return 1 if total > 0.6 else 0 # Schwellenwert für "Guter Lieferant"
+            return 1 if total > 0.6 else 0
 
-        # Generiere 2000 synthetische Szenarien, um die ganze Breite abzudecken
+        # Synthetische Daten für Scout
         balanced_data = []
         for _ in range(2000):
             res = {
@@ -70,67 +62,65 @@ class SupplyChainAI:
             balanced_data.append(res)
         
         df_balanced = pd.DataFrame(balanced_data)
-        # Kombiniere mit Originaldaten
-        df = pd.concat([df, df_balanced], ignore_index=True)
+        df_scout_final = pd.concat([df, df_balanced], ignore_index=True)
 
-        # WICHTIG: Hyperparameter anpassen
+        X_s = df_scout_final[self.scout_features]
+        y_s = df_scout_final['is_good_supplier']
+
+        # Scout Modell Definition
         self.scout_model = RandomForestClassifier(
-            n_estimators=200,
-            max_depth=10,        # Etwas mehr Tiefe erlaubt dem Modell, CO2 als Tie-Breaker zu finden
+            n_estimators=150, 
+            max_depth=10, 
             min_samples_leaf=3,
-            max_features='sqrt', # Zwingt das Modell, alle Features mal anzuschauen
             random_state=42
         )
 
-        X_s = df[self.scout_features]
-        y_s = df['is_good_supplier']
+        # --- NEU: Cross-Validation für Scout ---
+        cv_scores_s = cross_val_score(self.scout_model, X_s, y_s, cv=5)
+        print(f"Scout CV-Accuracy: {cv_scores_s.mean():.4f} (+/- {cv_scores_s.std() * 2:.4f})")
 
-        # Split für ehrliche Validierung (20% Testdaten)
-        X_train_s, X_test_s, y_train_s, y_test_s = train_test_split(
-            X_s, y_s, test_size=0.2, random_state=42
-        )
-
-        self.scout_model = RandomForestClassifier(n_estimators=150, random_state=42)
+        # Finales Training & Matrix
+        X_train_s, X_test_s, y_train_s, y_test_s = train_test_split(X_s, y_s, test_size=0.2, random_state=42)
         self.scout_model.fit(X_train_s, y_train_s)
-        
-        # Confusion Matrix auf ungesehenen Testdaten berechnen
         scout_cm = confusion_matrix(y_test_s, self.scout_model.predict(X_test_s)).tolist()
         
         joblib.dump(self.scout_model, self.scout_path)
-        print("Scout-Modell gespeichert.")
 
         # --- 2. Judge Training (Globale Synergie Ebene) ---
-        print("Schritt 2/2: Generiere Expert-Dataset für den Judge...")
+        print("\nSchritt 2/2: Judge Training & Validierung...")
         expert_df = self._generate_expert_dataset(df, iterations=3000) 
-
-        print(f"Trainiere Judge-Modell auf {len(expert_df)} Szenarien...")
+        
         X_j = expert_df[self.judge_features]
         y_j = expert_df['target']
 
-        # Auch hier Split für Validierung
-        X_train_j, X_test_j, y_train_j, y_test_j = train_test_split(
-            X_j, y_j, test_size=0.2, random_state=42
+        self.judge_model = RandomForestClassifier(
+            n_estimators=250, 
+            max_depth=12, 
+            random_state=42
         )
 
-        self.judge_model = RandomForestClassifier(n_estimators=250, max_depth=12, random_state=42)
+        # --- NEU: Cross-Validation für Judge ---
+        cv_scores_j = cross_val_score(self.judge_model, X_j, y_j, cv=5)
+        print(f"Judge CV-Accuracy: {cv_scores_j.mean():.4f} (+/- {cv_scores_j.std() * 2:.4f})")
+
+        # Finales Training & Matrix
+        X_train_j, X_test_j, y_train_j, y_test_j = train_test_split(X_j, y_j, test_size=0.2, random_state=42)
         self.judge_model.fit(X_train_j, y_train_j)
-        
-        # Confusion Matrix für den Judge berechnen
         judge_cm = confusion_matrix(y_test_j, self.judge_model.predict(X_test_j)).tolist()
         
         joblib.dump(self.judge_model, self.judge_path)
-        
-        # --- 3. Metriken persistent speichern ---
+
+        # --- 3. Metriken speichern ---
         metrics_path = f"{self.model_dir}/metrics.pkl"
         joblib.dump({
             'scout': scout_cm,
-            'judge': judge_cm
+            'judge': judge_cm,
+            'scout_cv_mean': float(cv_scores_s.mean()),
+            'judge_cv_mean': float(cv_scores_j.mean())
         }, metrics_path)
         
-        print("Judge-Modell und Metriken gespeichert.")
-        print("--- Training erfolgreich abgeschlossen ---\n")
-        
-        return "Scout & Judge erfolgreich trainiert."
+        print("\n--- Training erfolgreich abgeschlossen ---")
+        return "Scout & Judge erfolgreich trainiert und validiert."
 
     def _generate_expert_dataset(self, df_full, iterations):
         """Erzeugt Ground Truth für den Judge: Wann ist eine Kette stabil?"""
