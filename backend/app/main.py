@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.endpoints import router as api_router
 
-app = FastAPI(title="Supply Chain AI Platform")
+app = FastAPI(title="Pathfinder")
 
 # CORS wichtig für das React Frontend später
 app.add_middleware(

@@ -179,32 +179,46 @@ class SupplyChainAI:
         }
 
     def optimize(self, candidates_map):
-        current_selection = [candidates_map[p_id][0] for p_id in sorted(candidates_map.keys())]
-        current_eval = self.evaluate(current_selection)
+        # 1. Sicherstellen, dass wir die IDs korrekt als Integer sortiert haben
+        part_ids = sorted([int(k) for k in candidates_map.keys()])
+        
+        # 2. Initialisierung: Der Judge startet mit dem jeweils 1. Vorschlag der Scouts (Index 0)
+        current_best_chain = {p_id: candidates_map[p_id][0] for p_id in part_ids}
+        
+        # Hilfsfunktion, um das Dictionary für die Bewertung in eine Liste zu wandeln
+        def get_eval(chain_dict):
+            ordered_list = [chain_dict[p] for p in part_ids]
+            return self.evaluate(ordered_list)
+
+        current_eval = get_eval(current_best_chain)
         current_risk = current_eval['judge']['risk_score']
-        
-        logs = [f"Initiales Risiko: {current_risk}"]
-        
-        part_ids = sorted(candidates_map.keys())
-        for i, p_id in enumerate(part_ids):
-            best_choice = current_selection[i]
-            for alt_idx in range(1, 5): # Prüfe Top 5 Scout Ergebnisse
-                temp_selection = list(current_selection)
-                temp_selection[i] = candidates_map[p_id][alt_idx]
+        logs = [f"Initiales Risiko (Start-Auswahl): {current_risk}"]
+
+        # 3. Optimierungsschleife: Der Judge prüft Synergien INNERHALB der Scout-Vorgaben
+        for p_id in part_ids:
+            # Er nimmt die 5 Vorschläge, die der Scout für DIESEN Part gemacht hat
+            scout_options = candidates_map[p_id] 
+            
+            for option in scout_options:
+                # Erstelle ein Test-Szenario für die gesamte Kette
+                test_chain = current_best_chain.copy()
+                test_chain[p_id] = option 
                 
-                temp_eval = self.evaluate(temp_selection)
+                temp_eval = get_eval(test_chain)
                 temp_risk = temp_eval['judge']['risk_score']
                 
+                # Wenn diese Kombination das Gesamtrisiko senkt, wird sie übernommen
                 if temp_risk < current_risk:
                     current_risk = temp_risk
-                    best_choice = candidates_map[p_id][alt_idx]
-                    logs.append(f"Part {p_id}: Optimiert auf {best_choice['supplier_name']} (Risiko -> {round(current_risk, 2)})")
-            
-            current_selection[i] = best_choice
-            
-        final_eval = self.evaluate(current_selection)
-        final_eval["recommended_selection"] = current_selection
+                    current_best_chain[p_id] = option
+                    logs.append(f"Part {p_id}: Synergie verbessert durch {option['supplier_name']} (Neues Risiko: {round(current_risk, 3)})")
+
+        # 4. Rückgabeformat für das Frontend vorbereiten
+        final_selection = [current_best_chain[p] for p in part_ids]
+        final_eval = self.evaluate(final_selection)
+        final_eval["recommended_selection"] = final_selection
         final_eval["optimization_logs"] = logs
+        
         return final_eval
     
     def scout(self, part_id, df_all):

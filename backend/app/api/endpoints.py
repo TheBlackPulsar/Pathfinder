@@ -1,5 +1,5 @@
 from app.core.data_gen import run_data_generation
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Body
 from app.core.engine import SupplyChainAI
 import pandas as pd
 import os
@@ -22,29 +22,30 @@ def train_route():
 
 @router.post("/optimize")
 def optimize_route():
-    if not os.path.exists(DATA_FILE) or ai.scout_model is None:
-        raise HTTPException(status_code=400, detail="Modelle nicht trainiert oder Daten fehlen")
-        
     df = pd.read_csv(DATA_FILE)
     all_part_ids = sorted(df['part_id'].unique().tolist())
     
-    # 1. Scout-Phase: Top 5 pro Teil finden
-    candidates_map = {}
-    for p_id in all_part_ids:
-        part_df = df[df['part_id'] == p_id].copy()
-        X = part_df[ai.scout_features]
-        part_df['scout_score'] = ai.scout_model.predict_proba(X)[:, 1]
-        top_5 = part_df.sort_values('scout_score', ascending=False).head(5).to_dict(orient='records')
-        candidates_map[int(p_id)] = top_5
-        
-    # 2. Optimizer-Phase: Synergien prüfen
-    results = ai.optimize(candidates_map)
-    return results
+    # Wir bauen das Buffet exakt so auf, wie das Frontend es sieht
+    candidates_map = {p_id: get_stable_top_5(p_id, df, ai) for p_id in all_part_ids}
+    
+    # Der Judge wählt nun NUR noch aus diesen Listen
+    return ai.optimize(candidates_map)
 
 @router.post("/evaluate")
-def evaluate_route(suppliers: list):
-    """Für manuelle Änderungen im Frontend"""
-    return ai.evaluate(suppliers)
+def evaluate_route(suppliers: list = Body(...)):
+    """Berechnet Kosten und Risiko für eine spezifische Auswahl"""
+    try:
+        if not suppliers or len(suppliers) == 0:
+            return {
+                "calculator": {"total_cost": 0, "total_co2": 0, "max_lead_time": 0},
+                "judge": {"risk_score": 0, "status": "Unknown"}
+            }
+        
+        # Die KI-Klasse berechnet nun basierend auf der Liste
+        return ai.evaluate(suppliers)
+    except Exception as e:
+        print(f"Evaluation Error: {e}")
+        return {"error": str(e), "status": "Error"}
 
 @router.post("/generate_data")
 def generate_data():
@@ -91,24 +92,24 @@ def anchor_route(data: dict, model_type: str = "scout"):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Anchor-Fehler: {str(e)}")
     
+def get_stable_top_5(p_id, df, ai_model):
+    part_df = df[df['part_id'] == p_id].copy()
+    if part_df.empty: return []
+    
+    X = part_df[ai_model.scout_features]
+    # Scout berechnet die Qualität
+    part_df['scout_score'] = ai_model.scout_model.predict_proba(X)[:, 1]
+    
+    # STABILE SORTIERUNG: Erst Score, dann Preis als Tie-Breaker
+    return part_df.sort_values(
+        by=['scout_score', 'price'], 
+        ascending=[False, True]
+    ).head(5).to_dict(orient='records')
+
 @router.get("/proposals/{part_id}")
-def scout_route(part_id: int):
-    if not os.path.exists(DATA_FILE):
-        raise HTTPException(status_code=404, detail="Datenbasis fehlt.")
-        
-    try:
-        df_all = pd.read_csv(DATA_FILE)
-        proposals = ai.scout(part_id, df_all)
-        
-        if not proposals:
-            raise HTTPException(status_code=404, detail=f"Keine Lieferanten für Part {part_id} gefunden.")
-            
-        return {
-            "part_id": part_id,
-            "proposals": proposals
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+def get_proposals(part_id: int):
+    df = pd.read_csv(DATA_FILE)
+    return {"part_id": part_id, "proposals": get_stable_top_5(part_id, df, ai)}
     
 @router.get("/feature_importance")
 def feature_importance_route(model_type: str = "scout"):
