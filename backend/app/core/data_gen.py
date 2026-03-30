@@ -1,8 +1,54 @@
 import pandas as pd
 import numpy as np
+import random
+
+
+def generate_company_name():
+    regions = [
+        # Deutschland
+        (["Müller", "Schneider", "Weber", "Krause", "Becker", "Hoffmann"],
+         ["Maschinenbau", "Technik", "Industrie", "Logistik", "Systeme"],
+         ["GmbH", "AG"]),
+        
+        # USA
+        (["Blue", "Iron", "Silver", "Golden", "Liberty", "Pioneer"],
+         ["Technologies", "Systems", "Industries", "Solutions", "Logistics"],
+         ["Inc.", "Corp."]),
+        
+        # Frankreich
+        (["Groupe", "Société", "Nouvelle", "Compagnie"],
+         ["Industrielle", "Technologique", "Logistique"],
+         ["S.A.", "SAS"]),
+        
+        # Japan
+        (["Takeda", "Mitsui", "Hoshino", "Kawasaki", "Fujita"],
+         ["Industrial", "Manufacturing", "Tech"],
+         ["Co., Ltd.", "KK"]),
+        
+        # Niederlande
+        (["Van", "De", "Royal", "Holland"],
+         ["Logistics", "Systems", "Industries"],
+         ["B.V."]),
+        
+        # Global neutral
+        (["Global", "Prime", "Apex", "Nova", "Vertex", "Quantum"],
+         ["Solutions", "Industries", "Technologies", "Group"],
+         ["Ltd.", "International"])
+    ]
+
+    prefix, core, suffix = random.choice(regions)
+
+    structure = random.choice(["simple", "founder"])
+
+    if structure == "simple":
+        return f"{random.choice(prefix)} {random.choice(core)} {random.choice(suffix)}"
+    else:
+        return f"{random.choice(prefix)} & {random.choice(prefix)} {random.choice(core)} {random.choice(suffix)}"
+
 
 def run_data_generation(n_parts=5, suppliers_per_part=1000):
     data = []
+    
     weights = {
         'price': -0.3,
         'reliability': 0.45,
@@ -19,6 +65,16 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
             c_risk = np.random.choice([0.05, 0.15, 0.4, 0.9], p=[0.3, 0.3, 0.3, 0.1])
             co2 = np.random.uniform(2, 50)
             
+            # Wir korrelieren den Rabatt leicht mit dem Risiko und der Zuverlässigkeit
+            base_discount = 0.05 + (c_risk * 0.1) 
+            # Wer sehr zuverlässig ist, gibt weniger Rabatt (Premium-Aufschlag)
+            reliability_penalty = (reliability - 0.65) * 0.1 
+            
+            discount_percent = np.clip(base_discount - reliability_penalty + np.random.uniform(-0.02, 0.05), 0.02, 0.15)
+            # Schwelle: Wann greift der Rabatt? (Zwischen 500 und 5000 Stück)
+            discount_threshold = random.choice([500, 1000, 1500, 2500, 5000])
+            
+            # --- Scoring ---
             norm_score = (reliability * weights['reliability']) + \
                          ((1 - (price/1000)) * abs(weights['price'])) + \
                          ((1 - (c_risk)) * abs(weights['country_risk'])) + \
@@ -28,7 +84,7 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
             
             data.append({
                 "part_id": p_id,
-                "supplier_name": f"Supplier_{np.random.randint(1000, 9999)}",
+                "supplier_name": generate_company_name(),
                 "price": round(price, 2),
                 "reliability": round(reliability, 2),
                 "lead_time_days": lead_time,
@@ -36,10 +92,12 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
                 "co2_per_unit": round(co2, 2),
                 "norm_system": np.random.choice(["ISO_Metric", "ANSI_Imperial"], p=[0.7, 0.3]),
                 "tech_stack": np.random.choice(["SAP", "Oracle", "Modern_Cloud", "Legacy_Excel"], p=[0.4, 0.2, 0.3, 0.1]),
-                "is_good_supplier": is_good
+                "is_good_supplier": is_good,
+                "discount_threshold": discount_threshold,
+                "discount_percent": round(discount_percent, 4) 
             })
     
     df = pd.DataFrame(data)
-    # Wichtig: Pfad relativ zur Ausführung
     df.to_csv("supply_chain_data.csv", index=False)
-    return f"{len(df)} Zeilen generiert."
+
+    return f"{len(df)} Zeilen mit individuellen Rabatt-Profilen generiert."

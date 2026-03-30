@@ -1,0 +1,15 @@
+Offene To-Dos
+
+- Confidence Score / Uncertainty
+
+- Rabattlogik für neue Parameter
+
+- 1 Scout pro Material
+
+- Weltkarte
+
+- Expert Button verschieben und permanent machen
+
+- Neue Darstellungfür Pfad einfügen / Kai fragen
+
+-Eventuell fehlende Werte in Kacheln einfügen
