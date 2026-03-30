@@ -79,7 +79,7 @@ const ModelInsightsView = () => {
       <div className="flex justify-between items-end mb-12 bg-slate-900/20 p-8 rounded-[2.5rem] border border-white/5 shadow-xl">
         <div>
           <h2 className="text-3xl font-black tracking-tighter uppercase italic text-white flex items-center gap-3">
-            <Activity className="text-blue-500" /> Model Analytics
+            <Activity className="text-blue-500" /> Model Insights
           </h2>
           <p className="text-[10px] font-mono text-slate-500 tracking-[0.3em] uppercase mt-1">Audit Layer: {level}</p>
         </div>
@@ -107,7 +107,7 @@ const ModelInsightsView = () => {
           <div className="space-y-8">
             {importanceData?.map((item) => (
               <div key={item.name} className="space-y-3">
-                <div className="flex justify-between text-[10px] font-mono uppercase tracking-tighter text-slate-500">
+                <div className="flex justify-between text-[14px] font-mono uppercase tracking-tighter text-slate-500">
                   <span className="text-slate-200">{item.name.replace(/_/g, ' ')}</span>
                   <span className="text-blue-400 font-bold">{(item.value * 100).toFixed(1)}%</span>
                 </div>

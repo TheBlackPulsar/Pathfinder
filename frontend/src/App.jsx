@@ -181,11 +181,11 @@ const App = () => {
               <span className="text-[8px] font-bold text-slate-600 uppercase block mb-1 tracking-widest">Stability: User / AI</span>
               <div className="flex items-baseline gap-2">
                 <span className={`text-2xl font-mono ${evaluation?.judge?.risk_score > aiEvaluation?.judge?.risk_score ? 'text-amber-500' : 'text-emerald-400'}`}>
-                  {((evaluation?.judge?.risk_score || 0) * 100).toFixed(1)}%
+                  {((1 - evaluation?.judge?.risk_score || 0) * 100).toFixed(1)}%
                 </span>
                 <span className="text-lg text-slate-800">/</span>
                 <span className="text-lg font-mono text-slate-600">
-                  {((aiEvaluation?.judge?.risk_score || 0) * 100).toFixed(1)}%
+                  {((1 - aiEvaluation?.judge?.risk_score || 0) * 100).toFixed(1)}%
                 </span>
               </div>
             </div>

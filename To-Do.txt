@@ -1,15 +1,23 @@
-Offene To-Dos
+Zoom Link:
 
-- Confidence Score / Uncertainty
+https://uni-kl-de.zoom-x.de/j/61307444370?pwd=KuupqrNIQ8erKGYG5EBUrVHoRfvQCj.1
+
+Offene To-Dos:
+
+- Expert Button verschieben und permanent machen
+
+- Top Banner in Decision Logic einfügen und beide auf Größe des Main Banners anpassen
+
+- Confusion Matrix Box etwas Kleiner / Schriftfarbe
 
 - Rabattlogik für neue Parameter
 
 - 1 Scout pro Material
 
-- Weltkarte
+- Confidence Score / Uncertainty
 
-- Expert Button verschieben und permanent machen
+- Neue Darstellungfür Pfad einfügen
 
-- Neue Darstellungfür Pfad einfügen / Kai fragen
+- Eventuell fehlende Werte in Kacheln einfügen
 
--Eventuell fehlende Werte in Kacheln einfügen
+- (optional) Weltkarte
