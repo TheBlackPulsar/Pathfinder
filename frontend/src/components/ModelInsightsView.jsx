@@ -102,7 +102,7 @@ const ModelInsightsView = () => {
         {/* LEFT: FEATURE IMPORTANCE */}
         <div className="bg-slate-900/30 border border-white/5 p-10 rounded-[3rem] backdrop-blur-xl shadow-2xl relative overflow-hidden group">
           <h3 className="text-xs font-bold text-slate-400 mb-10 flex items-center gap-3 uppercase tracking-widest">
-            <BarChart3 size={16} className="text-blue-500" /> Gini Importance Distribution
+            <BarChart3 size={16} className="text-blue-500" /> Feature Importance
           </h3>
           <div className="space-y-8">
             {importanceData?.map((item) => (
@@ -123,7 +123,7 @@ const ModelInsightsView = () => {
         {/* RIGHT: CONFUSION MATRIX & METRICS */}
         <div className="bg-slate-900/30 border border-white/5 p-10 rounded-[3rem] backdrop-blur-xl shadow-2xl flex flex-col relative overflow-hidden">
           <h3 className="text-xs font-bold text-slate-400 mb-10 flex items-center gap-3 uppercase tracking-widest text-center justify-center">
-            <Grid3X3 size={16} className="text-emerald-500" /> Error Distribution Matrix
+            <Grid3X3 size={16} className="text-emerald-500" /> Confusion Matrix
           </h3>
 
           {cmData && (
@@ -133,19 +133,34 @@ const ModelInsightsView = () => {
                   row.map((value, j) => {
                     const isCorrect = i === j;
                     const maxVal = Math.max(...cmData.matrix.flat());
-                    const cellOpacity = 0.1 + (value / maxVal) * 0.9;
+                    // Wir berechnen die Intensität für den Hintergrund (0.05 bis 0.8)
+                    const intensity = 0.05 + (value / maxVal) * 0.75;
                     
                     return (
                       <div key={`${i}-${j}`} 
-                        className={`aspect-square rounded-3xl border flex flex-col items-center justify-center transition-all duration-700 group
-                        ${isCorrect ? 'border-emerald-500/20 bg-emerald-500/10' : value > 0 ? 'border-red-500/30 bg-red-500/10' : 'border-white/5 bg-slate-950/50'}`}
-                        style={{ opacity: cellOpacity }}
+                        className={`aspect-square rounded-3xl border flex flex-col items-center justify-center transition-all duration-700 relative overflow-hidden
+                        ${isCorrect ? 'border-emerald-500/30' : value > 0 ? 'border-red-500/30' : 'border-white/5 bg-slate-950/50'}`}
                       >
-                        <div className={`text-3xl font-mono font-black ${isCorrect ? 'text-emerald-400' : value > 0 ? 'text-red-400' : 'text-slate-700'}`}>
-                          {value}
-                        </div>
-                        <div className="text-[7px] mt-2 text-slate-500 uppercase font-bold tracking-tighter opacity-60">
-                          {cmData.labels[j]}
+                        {/* Dynamischer Hintergrund-Layer (nur hier wirkt die Transparenz) */}
+                        <div 
+                          className={`absolute inset-0 transition-all duration-1000 ${isCorrect ? 'bg-emerald-500' : 'bg-red-500'}`}
+                          style={{ opacity: value > 0 ? intensity : 0 }} 
+                        />
+
+                        {/* Content-Layer (Immer voll sichtbar) */}
+                        <div className="relative z-10 flex flex-col items-center p-4">
+                          <div className={`text-[10px] mb-2 font-black uppercase tracking-[0.2em] ${
+                            isCorrect ? 'text-emerald-400/80' : 'text-red-400/80'
+                          }`}>
+                            {i === 0 && j === 0 && "True Negative"}
+                            {i === 0 && j === 1 && "False Positive"}
+                            {i === 1 && j === 0 && "False Negative"}
+                            {i === 1 && j === 1 && "True Positive"}
+                          </div>
+
+                          <div className="text-4xl font-mono font-black text-white drop-shadow-[0_0_12px_rgba(255,255,255,0.2)]">
+                            {value}
+                          </div>
                         </div>
                       </div>
                     );

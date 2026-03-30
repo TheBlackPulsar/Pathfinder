@@ -125,7 +125,7 @@ const DecisionLogicView = ({ judgeCandidates }) => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 <div className="bg-slate-900/40 border border-white/5 p-8 rounded-[2.5rem] backdrop-blur-xl">
                   <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-6 flex items-center gap-2">
-                    <Target size={14} className="text-blue-500" /> Vector Input
+                    <Target size={14} className="text-blue-500" /> Input Features
                   </h3>
                   <div className="grid grid-cols-2 gap-x-6 gap-y-3">
                     {sample && Object.entries(sample).map(([k, v]) => (
@@ -151,50 +151,81 @@ const DecisionLogicView = ({ judgeCandidates }) => {
                 </div>
               </div>
 
-              {/* CENTER: SHAP WATERFALL */}
-              <div className="bg-slate-900/40 border border-white/5 p-10 rounded-[3rem] backdrop-blur-xl relative overflow-hidden">
-                <div className="flex justify-between items-start mb-12">
-                  <h3 className="text-xs font-bold text-slate-400 flex items-center gap-3 uppercase tracking-widest">
-                    <Binary size={18} className={mode === 'scout' ? 'text-emerald-500' : 'text-blue-500'} /> Feature Impact Waterfall
-                  </h3>
-                  <div className="text-right">
-                    <span className="text-[8px] font-mono text-slate-500 uppercase block tracking-widest">Base Value</span>
-                    <span className="text-xl font-mono text-white font-black italic">{shap?.base_value.toFixed(4)}</span>
+                {/* CENTER: SHAP WATERFALL */}
+                <div className="bg-slate-900/40 border border-white/5 p-10 rounded-[3rem] backdrop-blur-xl relative overflow-hidden">
+                  <div className="flex justify-between items-start mb-12">
+                    <h3 className="text-xs font-bold text-slate-400 flex items-center gap-3 uppercase tracking-widest">
+                      <Binary size={18} className={mode === 'scout' ? 'text-emerald-500' : 'text-blue-500'} /> Feature Impact
+                    </h3>
+                    <div className="text-right">
+                      <span className="text-[8px] font-mono text-slate-500 uppercase block tracking-widest">Base Value</span>
+                      <span className="text-xl font-mono text-white font-black italic">{shap?.base_value.toFixed(4)}</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-4 relative py-4">
+                    {/* Die vertikale Null-Linie */}
+                    <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/10 border-l border-dashed border-white/10 z-0" />
+
+                    {shap?.feature_names.map((name, i) => {
+                      const val = shap.shap_values[i];
+                      const isPos = val > 0;
+                      // Wir begrenzen die Breite auf 45%, damit sie niemals den Rand berühren
+                      const widthPercent = Math.min(Math.abs(val) * 150, 45); 
+
+                      return (
+                        <div key={name} className="relative flex items-center w-full h-10 z-10 group/row">
+                          
+                          {/* LINKER TEXT (Negativ): Ganz links außen */}
+                          {!isPos && (
+                            <div className="absolute left-0 w-[40%] text-left">
+                              <span className="text-[10px] font-mono uppercase text-emerald-500/80 whitespace-nowrap">
+                                {name.replace(/_/g, ' ')}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* BALKEN: Startet bei 50% */}
+                          <div 
+                            className={`absolute h-5 rounded-sm transition-all duration-1000 flex items-center z-10 ${
+                              isPos 
+                                ? 'bg-amber-500 shadow-[0_0_15px_rgba(245,158,11,0.2)]' 
+                                : 'bg-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.2)]'
+                            }`}
+                            style={{ 
+                              width: `${widthPercent}%`, 
+                              left: isPos ? '50%' : 'auto',
+                              right: !isPos ? '50%' : 'auto'
+                            }}
+                          >
+                            {/* ZAHLENWERT: Immer am Ende des Balkens */}
+                            <span className={`absolute text-[9px] font-black font-mono whitespace-nowrap ${
+                              isPos ? 'left-full ml-3 text-amber-400' : 'right-full mr-3 text-emerald-400'
+                            }`}>
+                              {isPos ? '+' : ''}{val.toFixed(4)}
+                            </span>
+                          </div>
+
+                          {/* RECHTER TEXT (Positiv): Ganz rechts außen */}
+                          {isPos && (
+                            <div className="absolute right-0 w-[40%] text-right">
+                              <span className="text-[10px] font-mono uppercase text-amber-500/80 whitespace-nowrap">
+                                {name.replace(/_/g, ' ')}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-
-                <div className="space-y-6 relative py-4">
-                  <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/10 border-l border-dashed border-white/5" />
-                  {shap?.feature_names.map((name, i) => {
-                    const val = shap.shap_values[i];
-                    const isPos = val > 0;
-                    const widthPercent = Math.min(Math.abs(val) * 200, 48); 
-                    return (
-                      <div key={name} className="relative flex items-center h-8">
-                        <div className={`w-1/2 pr-6 text-right text-[10px] font-mono uppercase ${!isPos ? 'text-emerald-400' : 'text-slate-600'}`}>
-                          {!isPos && name.replace(/_/g, ' ')}
-                        </div>
-                        <div className={`w-1/2 pl-6 text-left text-[10px] font-mono uppercase ${isPos ? 'text-amber-400' : 'text-slate-600'}`}>
-                          {isPos && name.replace(/_/g, ' ')}
-                        </div>
-                        <div className={`absolute h-4 rounded-md transition-all duration-1000 ${isPos ? 'bg-amber-500 shadow-lg shadow-amber-900/20' : 'bg-emerald-500 shadow-lg shadow-emerald-900/20'}`}
-                             style={{ width: `${widthPercent}%`, left: isPos ? '50.1%' : `calc(49.9% - ${widthPercent}%)` }} />
-                        <span className={`absolute text-[9px] font-black font-mono ${isPos ? 'text-amber-400' : 'text-emerald-400'}`}
-                              style={{ left: isPos ? `calc(50.1% + ${widthPercent}% + 12px)` : 'auto', right: !isPos ? `calc(49.9% + ${widthPercent}% + 12px)` : 'auto' }}>
-                          {isPos ? '+' : ''}{val.toFixed(4)}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
 
               {/* BOTTOM: NEURAL PATH VISUALIZER */}
               <div className="bg-black/60 border border-white/5 p-8 rounded-[2.5rem] font-mono relative overflow-hidden group shadow-2xl">
                 <div className="flex justify-between items-center mb-10">
                   <div className="flex items-center gap-3 text-blue-500">
                     <Cpu size={16} />
-                    <span className="text-slate-500 uppercase tracking-widest text-[9px]">Decision_Flow_Map</span>
+                    <span className="text-slate-500 uppercase tracking-widest text-[9px]">Decision Path</span>
                   </div>
                   <div className="flex gap-1.5 opacity-40">
                     <div className="w-2 h-2 rounded-full bg-slate-700" />

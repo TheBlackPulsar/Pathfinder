@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
-  RefreshCcw, ShieldCheck, Loader2, ChevronDown, 
-  LayoutDashboard, Settings, Activity, Binary, Zap 
+  RefreshCcw, ShieldCheck, Loader2, ChevronDown, 
+  LayoutDashboard, Settings, Activity, Binary, Zap 
 } from 'lucide-react';
 
 // IMPORT DER EXTERNEN KOMPONENTEN
@@ -12,323 +12,329 @@ const API_BASE = "http://localhost:8000/api/v1";
 
 // --- Hilfskomponente für Datenzeilen ---
 const DataRow = ({ label, value, highlight = false, expertOnly = false }) => (
-  <div className={`flex justify-between items-center border-b border-white/5 pb-1.5 last:border-0 ${expertOnly ? 'bg-blue-500/5 px-1 rounded my-0.5' : ''}`}>
-    <span className="text-[10px] text-slate-500 uppercase font-semibold tracking-tight">
-      {label} {expertOnly && <span className="text-[8px] text-blue-400/60 ml-1 font-mono">[XAI]</span>}
-    </span>
-    <span className={`text-xs font-mono ${highlight ? 'text-red-400' : 'text-slate-300'}`}>{value}</span>
-  </div>
+  <div className={`flex justify-between items-center border-b border-white/5 pb-1.5 last:border-0 ${expertOnly ? 'bg-blue-500/5 px-1 rounded my-0.5' : ''}`}>
+    <span className="text-[10px] text-slate-500 uppercase font-semibold tracking-tight">
+      {label} {expertOnly && <span className="text-[8px] text-blue-400/60 ml-1 font-mono">[XAI]</span>}
+    </span>
+    <span className={`text-xs font-mono ${highlight ? 'text-red-400' : 'text-slate-300'}`}>{value}</span>
+  </div>
 );
 
 const App = () => {
-  // --- UI & Navigation States ---
-  const [activeTab, setActiveTab] = useState('dashboard');
-  const [isExpertMode, setIsExpertMode] = useState(false);
-  const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
-  const [expandedSuppliers, setExpandedSuppliers] = useState([]);
-  
-  // --- Data States ---
-  const [data, setData] = useState({}); 
-  const [aiChoice, setAiChoice] = useState({}); 
-  const [userSelection, setUserSelection] = useState({}); 
-  const [evaluation, setEvaluation] = useState(null);
-  const [aiEvaluation, setAiEvaluation] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isEvaluating, setIsEvaluating] = useState(false);
-  
-  // --- Visual States (Paths) ---
-  const [coords, setCoords] = useState({});
-  const cardRefs = useRef({});
+  // --- UI & Navigation States ---
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [isExpertMode, setIsExpertMode] = useState(false);
+  const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
+  const [expandedSuppliers, setExpandedSuppliers] = useState([]);
+  
+  // --- Data States ---
+  const [data, setData] = useState({}); 
+  const [aiChoice, setAiChoice] = useState({}); 
+  const [userSelection, setUserSelection] = useState({}); 
+  const [evaluation, setEvaluation] = useState(null);
+  const [aiEvaluation, setAiEvaluation] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isEvaluating, setIsEvaluating] = useState(false);
+  
+  // --- Visual States (Paths) ---
+  const [coords, setCoords] = useState({});
+  const cardRefs = useRef({});
 
-  // --- Navigation Configuration ---
-  const navItems = [
-    { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} />, minLevel: 'user' },
-    { id: 'analytics', label: 'Model Insights', icon: <Activity size={20} />, minLevel: 'expert' },
-    { id: 'logic', label: 'Decision Logic', icon: <Binary size={20} />, minLevel: 'expert' },
-    { id: 'stress', label: 'Stress Test', icon: <Zap size={20} />, minLevel: 'expert' },
-    { id: 'settings', label: 'Settings', icon: <Settings size={20} />, minLevel: 'user' },
-  ];
+  // --- Navigation Configuration ---
+  const navItems = [
+    { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} />, minLevel: 'user' },
+    { id: 'analytics', label: 'Model Insights', icon: <Activity size={20} />, minLevel: 'expert' },
+    { id: 'logic', label: 'Decision Logic', icon: <Binary size={20} />, minLevel: 'expert' },
+    { id: 'stress', label: 'Stress Test', icon: <Zap size={20} />, minLevel: 'expert' },
+    { id: 'settings', label: 'Settings', icon: <Settings size={20} />, minLevel: 'user' },
+  ];
 
-  const visibleNavItems = navItems.filter(item => item.minLevel === 'user' || isExpertMode);
+  const visibleNavItems = navItems.filter(item => item.minLevel === 'user' || isExpertMode);
 
-  // --- Logik: Data Fetching ---
-  const initDashboard = async () => {
-    setIsLoading(true);
-    try {
-      const optRes = await fetch(`${API_BASE}/optimize`, { method: 'POST' });
-      const optData = await optRes.json();
-      const recommended = {};
-      const supplierData = {};
-      
-      for (let pId = 1; pId <= 5; pId++) {
-        const propRes = await fetch(`${API_BASE}/proposals/${pId}`);
-        const propData = await propRes.json();
-        supplierData[pId] = propData.proposals;
-        const rec = optData.recommended_selection.find(s => Number(s.part_id) === pId);
-        if (rec) recommended[pId] = rec.supplier_name;
-      }
+  // --- Logik: Data Fetching ---
+  const initDashboard = async () => {
+    setIsLoading(true);
+    try {
+      const optRes = await fetch(`${API_BASE}/optimize`, { method: 'POST' });
+      const optData = await optRes.json();
+      const recommended = {};
+      const supplierData = {};
+      
+      for (let pId = 1; pId <= 5; pId++) {
+        const propRes = await fetch(`${API_BASE}/proposals/${pId}`);
+        const propData = await propRes.json();
+        supplierData[pId] = propData.proposals;
+        const rec = optData.recommended_selection.find(s => Number(s.part_id) === pId);
+        if (rec) recommended[pId] = rec.supplier_name;
+      }
 
-      setData(supplierData);
-      setAiChoice(recommended);
-      setUserSelection(recommended);
-      setEvaluation(optData);
-      setAiEvaluation(optData);
-    } catch (err) { console.error("Init failed:", err); } 
-    finally { setIsLoading(false); }
-  };
+      setData(supplierData);
+      setAiChoice(recommended);
+      setUserSelection(recommended);
+      setEvaluation(optData);
+      setAiEvaluation(optData);
+    } catch (err) { console.error("Init failed:", err); } 
+    finally { setIsLoading(false); }
+  };
 
-  const runEvaluation = async (selection) => {
-    setIsEvaluating(true);
-    try {
-      const selectedObjects = Object.entries(selection).map(([pId, sName]) => {
-        return data[pId]?.find(s => s.supplier_name === sName);
-      }).filter(Boolean);
+  const runEvaluation = async (selection) => {
+    setIsEvaluating(true);
+    try {
+      // 1. Wir sammeln für JEDE part_id in 'data' den aktuell gewählten Lieferanten
+      const currentChain = Object.keys(data).map(pId => {
+        const selectedName = selection[pId];
+        // Finde das volle Objekt des Lieferanten in den Daten
+        return data[pId]?.find(s => s.supplier_name === selectedName);
+      }).filter(Boolean); // Entferne leere Einträge, falls ein Part noch nicht gewählt wurde
 
-      if (selectedObjects.length === 5) {
-        const res = await fetch(`${API_BASE}/evaluate`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(selectedObjects)
-        });
-        const result = await res.json();
-        setEvaluation(result);
-      }
-    } catch (err) { console.error(err); } 
-    finally { setIsEvaluating(false); }
-  };
+      // 2. Sende die FLACHE Liste an das Backend
+      const res = await fetch(`${API_BASE}/evaluate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(currentChain) // <--- WICHTIG: Direkt das Array senden!
+      });
+      
+      const result = await res.json();
+      setEvaluation(result);
+    } catch (err) {
+      console.error("Evaluation failed:", err);
+    } finally {
+      setIsEvaluating(false);
+    }
+  };
 
-  // --- Logik: Path Drawing ---
-  const updateCoords = () => {
-    const newCoords = {};
-    Object.keys(cardRefs.current).forEach(key => {
-      const el = cardRefs.current[key];
-      if (el) {
-        newCoords[key] = {
-          x: el.offsetLeft + el.offsetWidth / 2,
-          y: el.offsetTop + el.offsetHeight / 2
-        };
-      }
-    });
-    setCoords(newCoords);
-  };
+  // --- Logik: Path Drawing ---
+  const updateCoords = () => {
+    const newCoords = {};
+    Object.keys(cardRefs.current).forEach(key => {
+      const el = cardRefs.current[key];
+      if (el) {
+        newCoords[key] = {
+          x: el.offsetLeft + el.offsetWidth / 2,
+          y: el.offsetTop + el.offsetHeight / 2
+        };
+      }
+    });
+    setCoords(newCoords);
+  };
 
-  useEffect(() => { initDashboard(); }, []);
+  useEffect(() => { initDashboard(); }, []);
 
-  useEffect(() => {
-    const timer = setTimeout(updateCoords, 450);
-    window.addEventListener('resize', updateCoords);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener('resize', updateCoords);
-    };
-  }, [isLoading, data, userSelection, expandedSuppliers, isSidebarExpanded, activeTab]);
+  useEffect(() => {
+    const timer = setTimeout(updateCoords, 450);
+    window.addEventListener('resize', updateCoords);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('resize', updateCoords);
+    };
+  }, [isLoading, data, userSelection, expandedSuppliers, isSidebarExpanded, activeTab]);
 
-  const renderPath = (selection, color, isDashed = false) => {
-    const pIds = [1, 2, 3, 4, 5];
-    let pathD = "";
-    pIds.forEach((pId, index) => {
-      if (index < pIds.length - 1) {
-        const start = coords[`${pId}-${selection[pId]}`];
-        const end = coords[`${pId + 1}-${selection[pId + 1]}`];
-        if (start && end) pathD += ` M ${start.x} ${start.y} L ${end.x} ${end.y}`;
-      }
-    });
-    return (
-      <path d={pathD} stroke={color} strokeWidth="3" fill="none" 
-            strokeDasharray={isDashed ? "8,8" : "0"} 
-            className="transition-all duration-700 opacity-20" />
-    );
-  };
+  const renderPath = (selection, color, isDashed = false) => {
+    const pIds = [1, 2, 3, 4, 5];
+    let pathD = "";
+    pIds.forEach((pId, index) => {
+      if (index < pIds.length - 1) {
+        const start = coords[`${pId}-${selection[pId]}`];
+        const end = coords[`${pId + 1}-${selection[pId + 1]}`];
+        if (start && end) pathD += ` M ${start.x} ${start.y} L ${end.x} ${end.y}`;
+      }
+    });
+    return (
+      <path d={pathD} stroke={color} strokeWidth="3" fill="none" 
+            strokeDasharray={isDashed ? "8,8" : "0"} 
+            className="transition-all duration-700 opacity-20" />
+    );
+  };
 
-  // --- View: DASHBOARD ---
-  const renderDashboardView = () => (
-    <div className="animate-in fade-in duration-700">
-      <div className="sticky top-0 z-40 pb-8 pt-2 -mt-2 bg-slate-950/80 backdrop-blur-md">
-        <div className="flex justify-between items-center bg-slate-900/40 p-6 rounded-[2rem] border border-white/10 shadow-2xl ring-1 ring-white/5">
-          <div className="space-y-1">
-            <h1 className="text-3xl font-black italic tracking-tighter uppercase leading-none text-white flex items-center gap-4">
-              Pathlight 
-              {isExpertMode && (
-                <span className="text-blue-500 text-[9px] not-italic font-mono bg-blue-500/10 px-2 py-1 rounded border border-blue-500/20 tracking-widest uppercase">
-                  EXPERT_MODE
-                </span>
-              )}
-            </h1>
-            <p className="text-[8px] text-slate-500 font-mono tracking-[0.4em] uppercase"></p>
-          </div>
+  // --- View: DASHBOARD ---
+  const renderDashboardView = () => (
+    <div className="animate-in fade-in duration-700">
+      <div className="sticky top-0 z-40 pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
+        <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-[2rem] border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto">
+          <div className="space-y-1">
+            <h1 className="text-3xl font-black italic tracking-tighter uppercase leading-none text-white flex items-center gap-4">
+              Pathfinder 
+              {isExpertMode && (
+                <span className="text-blue-500 text-[9px] not-italic font-mono bg-blue-500/10 px-2 py-1 rounded border border-blue-500/20 tracking-widest uppercase">
+                  EXPERT_MODE
+                </span>
+              )}
+            </h1>
+            <p className="text-[8px] text-slate-500 font-mono tracking-[0.4em] uppercase"></p>
+          </div>
 
-          <div className="flex gap-8 items-center">
-            <div className="text-right px-6 border-r border-white/5">
-              <span className="text-[8px] font-bold text-slate-600 uppercase block mb-1 tracking-widest">Cost: User / AI</span>
-              <div className="flex items-baseline gap-2">
-                <span className={`text-2xl font-mono ${evaluation?.calculator?.total_cost > aiEvaluation?.calculator?.total_cost ? 'text-amber-500' : 'text-emerald-400'}`}>
-                  {evaluation?.calculator?.total_cost?.toLocaleString()}€
-                </span>
-                <span className="text-lg text-slate-800">/</span>
-                <span className="text-lg font-mono text-slate-600">
-                  {aiEvaluation?.calculator?.total_cost?.toLocaleString()}€
-                </span>
-              </div>
-            </div>
+          <div className="flex gap-8 items-center">
+            <div className="text-right px-6 border-r border-white/5">
+              <span className="text-[8px] font-bold text-slate-600 uppercase block mb-1 tracking-widest">Cost: User / AI</span>
+              <div className="flex items-baseline gap-2">
+                <span className={`text-2xl font-mono ${evaluation?.calculator?.total_cost > aiEvaluation?.calculator?.total_cost ? 'text-amber-500' : 'text-emerald-400'}`}>
+                  {evaluation?.calculator?.total_cost?.toLocaleString()}€
+                </span>
+                <span className="text-lg text-slate-800">/</span>
+                <span className="text-lg font-mono text-slate-600">
+                  {aiEvaluation?.calculator?.total_cost?.toLocaleString()}€
+                </span>
+              </div>
+            </div>
 
-            <div className="text-right">
-              <span className="text-[8px] font-bold text-slate-600 uppercase block mb-1 tracking-widest">Stability: User / AI</span>
-              <div className="flex items-baseline gap-2">
-                <span className={`text-2xl font-mono ${evaluation?.judge?.risk_score > aiEvaluation?.judge?.risk_score ? 'text-amber-500' : 'text-emerald-400'}`}>
-                  {((evaluation?.judge?.risk_score || 0) * 100).toFixed(1)}%
-                </span>
-                <span className="text-lg text-slate-800">/</span>
-                <span className="text-lg font-mono text-slate-600">
-                  {((aiEvaluation?.judge?.risk_score || 0) * 100).toFixed(1)}%
-                </span>
-              </div>
-            </div>
+            <div className="text-right">
+              <span className="text-[8px] font-bold text-slate-600 uppercase block mb-1 tracking-widest">Stability: User / AI</span>
+              <div className="flex items-baseline gap-2">
+                <span className={`text-2xl font-mono ${evaluation?.judge?.risk_score > aiEvaluation?.judge?.risk_score ? 'text-amber-500' : 'text-emerald-400'}`}>
+                  {((evaluation?.judge?.risk_score || 0) * 100).toFixed(1)}%
+                </span>
+                <span className="text-lg text-slate-800">/</span>
+                <span className="text-lg font-mono text-slate-600">
+                  {((aiEvaluation?.judge?.risk_score || 0) * 100).toFixed(1)}%
+                </span>
+              </div>
+            </div>
 
-            <button 
-              onClick={() => { setUserSelection(aiChoice); runEvaluation(aiChoice); }} 
-              className="ml-4 p-4 bg-blue-600/10 border border-blue-500/20 hover:bg-blue-600 rounded-2xl transition-all active:scale-90 group shadow-lg"
-            >
-              <RefreshCcw size={20} className={`text-blue-400 group-hover:text-white ${isEvaluating ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
-      </div>
+            <button 
+              onClick={() => { setUserSelection(aiChoice); runEvaluation(aiChoice); }} 
+              className="ml-4 p-4 bg-blue-600/10 border border-blue-500/20 hover:bg-blue-600 rounded-2xl transition-all active:scale-90 group shadow-lg"
+            >
+              <RefreshCcw size={20} className={`text-blue-400 group-hover:text-white ${isEvaluating ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+      </div>
 
-      <div className="relative mt-8">
-        <svg className="absolute inset-0 w-full h-full pointer-events-none z-0 overflow-visible">
-          {renderPath(aiChoice, "#3b82f6", true)}
-          {renderPath(userSelection, "#f59e0b")}
-        </svg>
+      <div className="relative mt-8">
+        <svg className="absolute inset-0 w-full h-full pointer-events-none z-0 overflow-visible">
+          {renderPath(aiChoice, "#3b82f6", true)}
+          {renderPath(userSelection, "#f59e0b")}
+        </svg>
 
-        <div className="grid grid-cols-5 gap-x-8 gap-y-10 relative z-10">
-          {[1, 2, 3, 4, 5].map(pId => (
-            <div key={`h-${pId}`} className="text-center pb-2 border-b border-slate-800/50 mx-4">
-               <span className="text-[10px] font-bold text-slate-600 uppercase tracking-[0.4em]">PART {pId}</span>
-            </div>
-          ))}
+        <div className="grid grid-cols-5 gap-x-4 gap-y-6 relative z-10">
+          {[1, 2, 3, 4, 5].map(pId => (
+            <div key={`h-${pId}`} className="text-center pb-2 border-b border-slate-800/50 mx-4">
+               <span className="text-[10px] font-bold text-slate-600 uppercase tracking-[0.4em]">PART {pId}</span>
+            </div>
+          ))}
 
-          {[0, 1, 2, 3, 4].map(rowIndex => (
-            <React.Fragment key={`row-${rowIndex}`}>
-              {[1, 2, 3, 4, 5].map(pId => {
-                const s = data[pId]?.[rowIndex];
-                if (!s) return <div key={`empty-${pId}-${rowIndex}`} />;
-                const isAi = aiChoice[pId] === s.supplier_name;
-                const isUser = userSelection[pId] === s.supplier_name;
-                const refKey = `${pId}-${s.supplier_name}`;
-                const isExpanded = expandedSuppliers.includes(refKey);
+          {[0, 1, 2, 3, 4].map(rowIndex => (
+            <React.Fragment key={`row-${rowIndex}`}>
+              {[1, 2, 3, 4, 5].map(pId => {
+                const s = data[pId]?.[rowIndex];
+                if (!s) return <div key={`empty-${pId}-${rowIndex}`} />;
+                const isAi = aiChoice[pId] === s.supplier_name;
+                const isUser = userSelection[pId] === s.supplier_name;
+                const refKey = `${pId}-${s.supplier_name}`;
+                const isExpanded = expandedSuppliers.includes(refKey);
 
-                return (
-                  <div key={refKey} ref={el => cardRefs.current[refKey] = el}
-                    className={`relative rounded-[1.8rem] border-2 transition-all duration-500 flex flex-col self-start overflow-hidden backdrop-blur-md
-                      ${isUser ? 'border-amber-500 bg-amber-500/[0.07] shadow-xl z-20 scale-[1.02]' : 'border-slate-800/60 bg-slate-900/30 hover:border-slate-700/80'}`}
-                  >
-                    <div onClick={() => { const n = {...userSelection, [pId]: s.supplier_name}; setUserSelection(n); runEvaluation(n); }} className="p-6 cursor-pointer flex-grow">
-                      {isAi && <div className="absolute top-4 right-5 text-blue-500/40"><ShieldCheck size={18} /></div>}
-                      <div className={`text-sm font-black tracking-tight mb-2 ${isUser ? 'text-amber-400' : 'text-slate-100'}`}>{s.supplier_name}</div>
-                      <div className="text-[13px] font-mono text-slate-500">{s.price.toLocaleString()} €</div>
-                    </div>
-                    <div onClick={(e) => { e.stopPropagation(); setExpandedSuppliers(prev => prev.includes(refKey) ? prev.filter(id => id !== refKey) : [...prev, refKey]); }} className="h-10 border-t border-white/[0.03] flex items-center justify-center cursor-pointer hover:bg-white/[0.05]">
-                      <ChevronDown size={18} className={`text-slate-600 transition-all duration-500 ${isExpanded ? 'rotate-180 text-blue-400' : ''}`} />
-                    </div>
-                    <div className={`px-6 bg-black/20 transition-all duration-500 ease-in-out overflow-hidden ${isExpanded ? 'max-h-[500px] py-6 border-t border-white/[0.03]' : 'max-h-0'}`}>
-                      <div className="space-y-4">
-                        <DataRow label="Reliability" value={`${(s.reliability * 100).toFixed(0)}%`} />
-                        <DataRow label="Lead Time" value={`${s.lead_time_days} Days`} />
-                        {isExpertMode && (
-                          <>
-                            <DataRow label="RF Confidence" value={`${(s.scout_score * 10).toFixed(1)}%`} expertOnly />
-                            <DataRow label="Gini Index" value="0.124" expertOnly />
-                          </>
-                        )}
-                        <DataRow label="Country Risk" value={`${(s.country_risk * 100).toFixed(0)}%`} highlight={s.country_risk > 0.4} />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </React.Fragment>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
+                return (
+                  <div key={refKey} ref={el => cardRefs.current[refKey] = el}
+                    className={`relative rounded-[1.2rem] border-2 transition-all duration-500 flex flex-col self-start overflow-hidden backdrop-blur-md
+                      ${isUser ? 'border-amber-500 bg-amber-500/[0.07] shadow-xl z-20 scale-[1.02]' : 'border-slate-800/60 bg-slate-900/30 hover:border-slate-700/80'}`}
+                  >
+                    <div onClick={() => { const n = {...userSelection, [pId]: s.supplier_name}; setUserSelection(n); runEvaluation(n); }} className="p-4 cursor-pointer flex-grow">
+                      {isAi && <div className="absolute top-4 right-5 text-blue-500/40"><ShieldCheck size={18} /></div>}
+                      <div className={`text-sm font-black tracking-tight mb-2 ${isUser ? 'text-amber-400' : 'text-slate-100'}`}>{s.supplier_name}</div>
+                      <div className="text-[13px] font-mono text-slate-500">{s.price.toLocaleString()} €</div>
+                    </div>
+                    <div onClick={(e) => { e.stopPropagation(); setExpandedSuppliers(prev => prev.includes(refKey) ? prev.filter(id => id !== refKey) : [...prev, refKey]); }} className="h-8 border-t border-white/[0.03] flex items-center justify-center cursor-pointer hover:bg-white/[0.05]">
+                      <ChevronDown size={18} className={`text-slate-600 transition-all duration-500 ${isExpanded ? 'rotate-180 text-blue-400' : ''}`} />
+                    </div>
+                    <div className={`px-6 bg-black/20 transition-all duration-500 ease-in-out overflow-hidden ${isExpanded ? 'max-h-[500px] py-6 border-t border-white/[0.03]' : 'max-h-0'}`}>
+                      <div className="space-y-4">
+                        <DataRow label="Reliability" value={`${(s.reliability * 100).toFixed(0)}%`} />
+                        <DataRow label="Lead Time" value={`${s.lead_time_days} Days`} />
+                        {isExpertMode && (
+                          <>
+                            <DataRow label="RF Confidence" value={`${(s.scout_score * 10).toFixed(1)}%`} expertOnly />
+                            <DataRow label="Gini Index" value="0.124" expertOnly />
+                          </>
+                        )}
+                        <DataRow label="Country Risk" value={`${(s.country_risk * 100).toFixed(0)}%`} highlight={s.country_risk > 0.4} />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </React.Fragment>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
 
-  const renderSettingsView = () => (
-    <div className="max-w-3xl animate-in fade-in zoom-in-95 duration-500 mx-auto pt-10">
-      <h2 className="text-3xl font-black tracking-tighter uppercase italic text-white mb-12">System Settings</h2>
-      <div className={`p-10 rounded-[2.5rem] border transition-all duration-700 ${isExpertMode ? 'bg-blue-600/10 border-blue-500/30 shadow-2xl' : 'bg-slate-900/40 border-white/5'}`}>
-        <div className="flex items-center justify-between">
-          <div className="space-y-2">
-            <span className="text-[10px] font-bold text-blue-400 uppercase tracking-[0.2em]">Diagnostic Access</span>
-            <h3 className="font-bold text-xl text-slate-100">XAI Diagnostic Mode</h3>
-            <p className="text-sm text-slate-500 max-w-md">Schaltet erweiterte Random Forest Analysen und Experten-Reiter frei.</p>
-          </div>
-          <label className="relative inline-flex items-center cursor-pointer">
-            <input type="checkbox" className="sr-only peer" checked={isExpertMode} onChange={() => setIsExpertMode(!isExpertMode)} />
-            <div className="w-16 h-9 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[4px] after:left-[4px] after:bg-slate-400 after:rounded-full after:h-7 after:w-7 after:transition-all peer-checked:bg-blue-600 peer-checked:after:bg-white"></div>
-          </label>
-        </div>
-      </div>
-    </div>
-  );
+  const renderSettingsView = () => (
+    <div className="max-w-3xl animate-in fade-in zoom-in-95 duration-500 mx-auto pt-10">
+      <h2 className="text-3xl font-black tracking-tighter uppercase italic text-white mb-12">System Settings</h2>
+      <div className={`p-10 rounded-[2.5rem] border transition-all duration-700 ${isExpertMode ? 'bg-blue-600/10 border-blue-500/30 shadow-2xl' : 'bg-slate-900/40 border-white/5'}`}>
+        <div className="flex items-center justify-between">
+          <div className="space-y-2">
+            <span className="text-[10px] font-bold text-blue-400 uppercase tracking-[0.2em]">Diagnostic Access</span>
+            <h3 className="font-bold text-xl text-slate-100">XAI Diagnostic Mode</h3>
+            <p className="text-sm text-slate-500 max-w-md">Schaltet erweiterte Random Forest Analysen und Experten-Reiter frei.</p>
+          </div>
+          <label className="relative inline-flex items-center cursor-pointer">
+            <input type="checkbox" className="sr-only peer" checked={isExpertMode} onChange={() => setIsExpertMode(!isExpertMode)} />
+            <div className="w-16 h-9 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[4px] after:left-[4px] after:bg-slate-400 after:rounded-full after:h-7 after:w-7 after:transition-all peer-checked:bg-blue-600 peer-checked:after:bg-white"></div>
+          </label>
+        </div>
+      </div>
+    </div>
+  );
 
-  if (isLoading) return (
-    <div className="h-screen bg-slate-950 flex flex-col items-center justify-center text-white font-mono">
-      <Loader2 className="animate-spin text-blue-500 mb-4" size={48} />
-      <p className="text-slate-500 text-xs tracking-[0.4em] uppercase animate-pulse">Initializing Pathlight...</p>
-    </div>
-  );
+  if (isLoading) return (
+    <div className="h-screen bg-slate-950 flex flex-col items-center justify-center text-white font-mono">
+      <Loader2 className="animate-spin text-blue-500 mb-4" size={48} />
+      <p className="text-slate-500 text-xs tracking-[0.4em] uppercase animate-pulse">Initializing Pathfinder...</p>
+    </div>
+  );
 
-  return (
-    <div className="flex bg-slate-950 min-h-screen text-slate-200 font-sans selection:bg-blue-500/30">
-      {/* SIDEBAR NAVIGATION */}
-      <aside className={`fixed left-0 top-0 h-full bg-slate-900/60 border-r border-white/5 backdrop-blur-2xl z-50 transition-all duration-300 flex flex-col ${isSidebarExpanded ? 'w-64' : 'w-20'}`}>
-        <div className="p-6 flex items-center justify-between">
-          {isSidebarExpanded && <span className="font-black italic text-xl tracking-tighter text-white">PATHLIGHT</span>}
-          <button onClick={() => setIsSidebarExpanded(!isSidebarExpanded)} className="p-2 hover:bg-white/10 rounded-xl mx-auto transition-all">
-            <ChevronDown size={20} className={`transform transition-transform duration-500 ${isSidebarExpanded ? 'rotate-90' : '-rotate-90'}`} />
-          </button>
-        </div>
-        <nav className="flex-grow mt-8 px-3 space-y-2">
-          {visibleNavItems.map((item) => (
-            <div key={item.id} onClick={() => setActiveTab(item.id)}
-              className={`flex items-center p-4 rounded-2xl cursor-pointer transition-all group relative
-                ${activeTab === item.id ? 'bg-blue-600/15 text-blue-400 border border-blue-500/20 shadow-lg shadow-blue-900/10' : 'hover:bg-white/5 text-slate-500 hover:text-slate-200'}`}
-            >
-              <div className="min-w-[24px] flex justify-center">{item.icon}</div>
-              {isSidebarExpanded && <span className="ml-4 font-bold tracking-tight">{item.label}</span>}
-            </div>
-          ))}
-        </nav>
-      </aside>
+  return (
+    <div className="flex bg-slate-950 min-h-screen text-slate-200 font-sans selection:bg-blue-500/30">
+      {/* SIDEBAR NAVIGATION */}
+      <aside className={`fixed left-0 top-0 h-full bg-slate-900/60 border-r border-white/5 backdrop-blur-2xl z-50 transition-all duration-300 flex flex-col ${isSidebarExpanded ? 'w-64' : 'w-20'}`}>
+        <div className="p-6 flex items-center justify-between">
+          {isSidebarExpanded && <span className="font-black italic text-xl tracking-tighter text-white">Pathfinder</span>}
+          <button onClick={() => setIsSidebarExpanded(!isSidebarExpanded)} className="p-2 hover:bg-white/10 rounded-xl mx-auto transition-all">
+            <ChevronDown size={20} className={`transform transition-transform duration-500 ${isSidebarExpanded ? 'rotate-90' : '-rotate-90'}`} />
+          </button>
+        </div>
+        <nav className="flex-grow mt-8 px-3 space-y-2">
+          {visibleNavItems.map((item) => (
+            <div key={item.id} onClick={() => setActiveTab(item.id)}
+              className={`flex items-center p-4 rounded-2xl cursor-pointer transition-all group relative
+                ${activeTab === item.id ? 'bg-blue-600/15 text-blue-400 border border-blue-500/20 shadow-lg shadow-blue-900/10' : 'hover:bg-white/5 text-slate-500 hover:text-slate-200'}`}
+            >
+              <div className="min-w-[24px] flex justify-center">{item.icon}</div>
+              {isSidebarExpanded && <span className="ml-4 font-bold tracking-tight">{item.label}</span>}
+            </div>
+          ))}
+        </nav>
+      </aside>
 
-      {/* MAIN CONTENT AREA */}
-      <main className={`flex-grow transition-all duration-300 relative ${isSidebarExpanded ? 'ml-64' : 'ml-20'}`}>
-        <div className="p-12 max-w-[1600px] mx-auto">
-          
-          {/* TAB: DASHBOARD */}
-          {activeTab === 'dashboard' && renderDashboardView()}
-          
-          {/* TAB: MODEL INSIGHTS */}
-          {activeTab === 'analytics' && <ModelInsightsView />}
-          
-          {/* TAB: DECISION LOGIC (Übergabe der 25 Kandidaten via 'data') */}
-          {activeTab === 'logic' && <DecisionLogicView judgeCandidates={data} />}
-          
-          {/* TAB: SETTINGS */}
-          {activeTab === 'settings' && renderSettingsView()}
-          
-          {/* TAB: STRESS TEST (PLATZHALTER) */}
-          {activeTab === 'stress' && (
-            <div className="h-[70vh] flex flex-col items-center justify-center text-slate-700">
-               <Zap size={64} className="mb-6 opacity-10 animate-pulse text-emerald-500" />
-               <p className="font-mono text-[10px] tracking-[0.5em] uppercase">Initialisiere Stress-Test Modul...</p>
-            </div>
-          )}
-        </div>
-      </main>
-    </div>
-  );
+      {/* MAIN CONTENT AREA */}
+      <main className={`flex-grow transition-all duration-300 relative ${isSidebarExpanded ? 'ml-64' : 'ml-20'}`}>
+        <div className="p-12 max-w-[1600px] mx-auto">
+          
+          {/* TAB: DASHBOARD */}
+          {activeTab === 'dashboard' && renderDashboardView()}
+          
+          {/* TAB: MODEL INSIGHTS */}
+          {activeTab === 'analytics' && <ModelInsightsView />}
+          
+          {/* TAB: DECISION LOGIC (Übergabe der 25 Kandidaten via 'data') */}
+          {activeTab === 'logic' && <DecisionLogicView judgeCandidates={data} />}
+          
+          {/* TAB: SETTINGS */}
+          {activeTab === 'settings' && renderSettingsView()}
+          
+          {/* TAB: STRESS TEST (PLATZHALTER) */}
+          {activeTab === 'stress' && (
+            <div className="h-[70vh] flex flex-col items-center justify-center text-slate-700">
+               <Zap size={64} className="mb-6 opacity-10 animate-pulse text-emerald-500" />
+               <p className="font-mono text-[10px] tracking-[0.5em] uppercase">Initialisiere Stress-Test Modul...</p>
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
+  );
 };
 
 export default App;
