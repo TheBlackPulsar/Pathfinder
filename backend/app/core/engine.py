@@ -20,7 +20,7 @@ class SupplyChainAI:
         self.scout_path = f"{self.model_dir}/scout_model.pkl"
         self.judge_path = f"{self.model_dir}/judge_model.pkl"
         
-        self.scout_features = ['price', 'reliability', 'lead_time_days', 'country_risk', 'co2_per_unit']
+        self.scout_features = ['price', 'reliability', 'lead_time_days', 'country_risk', 'co2_per_unit', 'discount_threshold', 'discount_percent']
         self.judge_features = ['geo_spread', 'tech_diversity', 'norm_mismatch', 'max_country_risk', 'avg_reliability', 'total_cost_norm']
         
         if not os.path.exists(self.model_dir):
@@ -42,12 +42,18 @@ class SupplyChainAI:
         
         def calculate_balanced_label(row):
             if row['country_risk'] > 0.7: return 0
-            risk_score = (1 - row['country_risk']) * 0.5
-            price_score = (1 - (row['price'] / 1000)) * 0.3
+    
+            risk_score = (1 - row['country_risk']) * 0.45 # Gewichtung leicht angepasst
+            price_score = (1 - (row['price'] / 1000)) * 0.25
+            
+            discount_bonus = (row.get('discount_percent', 0) * 0.2) + \
+                            (0.1 if row.get('discount_threshold', 5000) <= 1000 else 0)
+            
             rel_score = row['reliability'] * 0.15
             co2_score = (1 - (row['co2_per_unit'] / 50)) * 0.05
-            total = risk_score + price_score + rel_score + co2_score
-            return 1 if total > 0.6 else 0
+            
+            total = risk_score + price_score + rel_score + co2_score + discount_bonus
+            return 1 if total > 0.65 else 0
 
         # Synthetische Daten für Scout
         balanced_data = []
@@ -141,14 +147,18 @@ class SupplyChainAI:
         """Berechnet die Gesamtkosten unter Berücksichtigung lokaler Rabatte"""
         total = 0
         for _, row in df.iterrows():
-            base_price = row['price'] * order_quantity
-            threshold = row.get('discount_threshold', 999999) 
+            # Grundpreis für die Menge dieses spezifischen Teils
+            base_price_total = row['price'] * order_quantity
+            
+            # Sicherstellen, dass wir valide Werte haben (Defaults falls Spalten fehlen)
+            threshold = row.get('discount_threshold', float('inf')) 
             rate = row.get('discount_percent', 0.0)
             
             if order_quantity >= threshold:
-                effective_price = base_price * (1 - rate)
+                # Rabatt wird auf den Gesamtpreis dieses Postens angewendet
+                effective_price = base_price_total * (1 - rate)
             else:
-                effective_price = base_price
+                effective_price = base_price_total
                 
             total += effective_price
         return total
@@ -219,6 +229,7 @@ class SupplyChainAI:
             "calculator": {
                 "total_cost": round(total_effective_cost, 2),
                 "savings": round(savings, 2),
+                "savings_percent": round((savings / raw_price_sum * 100), 2) if raw_price_sum > 0 else 0, # Neu
                 "total_co2": round(df['co2_per_unit'].sum() * order_quantity, 2),
                 "max_lead_time": int(df['lead_time_days'].max())
             },
