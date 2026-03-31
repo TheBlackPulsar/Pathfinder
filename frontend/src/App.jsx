@@ -23,7 +23,7 @@ const DataRow = ({ label, value, highlight = false, expertOnly = false }) => (
 const App = () => {
   // --- UI & Navigation States ---
   const [activeTab, setActiveTab] = useState('dashboard');
-  const [isExpertMode, setIsExpertMode] = useState(false);
+  const [isExpertMode, setIsExpertMode] = useState(true);
   const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
   const [expandedSuppliers, setExpandedSuppliers] = useState([]);
   
@@ -150,7 +150,7 @@ const App = () => {
   const renderDashboardView = () => (
     <div className="animate-in fade-in duration-700">
       <div className="sticky top-0 z-40 pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
-        <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-[2rem] border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto">
+        <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto">
           <div className="space-y-1">
             <h1 className="text-3xl font-black italic tracking-tighter uppercase leading-none text-white flex items-center gap-4">
               Pathfinder 
@@ -228,15 +228,15 @@ const App = () => {
                     className={`relative rounded-[1.2rem] border-2 transition-all duration-500 flex flex-col self-start overflow-hidden backdrop-blur-md
                       ${isUser ? 'border-amber-500 bg-amber-500/[0.07] shadow-xl z-20 scale-[1.02]' : 'border-slate-800/60 bg-slate-900/30 hover:border-slate-700/80'}`}
                   >
-                    <div onClick={() => { const n = {...userSelection, [pId]: s.supplier_name}; setUserSelection(n); runEvaluation(n); }} className="p-4 cursor-pointer flex-grow">
+                    <div onClick={() => { const n = {...userSelection, [pId]: s.supplier_name}; setUserSelection(n); runEvaluation(n); }} className="p-4 cursor-pointer grow">
                       {isAi && <div className="absolute top-4 right-5 text-blue-500/40"><ShieldCheck size={18} /></div>}
                       <div className={`text-sm font-black tracking-tight mb-2 ${isUser ? 'text-amber-400' : 'text-slate-100'}`}>{s.supplier_name}</div>
                       <div className="text-[13px] font-mono text-slate-500">{s.price.toLocaleString()} €</div>
                     </div>
-                    <div onClick={(e) => { e.stopPropagation(); setExpandedSuppliers(prev => prev.includes(refKey) ? prev.filter(id => id !== refKey) : [...prev, refKey]); }} className="h-8 border-t border-white/[0.03] flex items-center justify-center cursor-pointer hover:bg-white/[0.05]">
+                    <div onClick={(e) => { e.stopPropagation(); setExpandedSuppliers(prev => prev.includes(refKey) ? prev.filter(id => id !== refKey) : [...prev, refKey]); }} className="h-8 border-t border-white/3 flex items-center justify-center cursor-pointer hover:bg-white/5">
                       <ChevronDown size={18} className={`text-slate-600 transition-all duration-500 ${isExpanded ? 'rotate-180 text-blue-400' : ''}`} />
                     </div>
-                    <div className={`px-6 bg-black/20 transition-all duration-500 ease-in-out overflow-hidden ${isExpanded ? 'max-h-[500px] py-6 border-t border-white/[0.03]' : 'max-h-0'}`}>
+                    <div className={`px-6 bg-black/20 transition-all duration-500 ease-in-out overflow-hidden ${isExpanded ? 'max-h-125 py-6 border-t border-white/3' : 'max-h-0'}`}>
                       <div className="space-y-4">
                         <DataRow label="Reliability" value={`${(s.reliability * 100).toFixed(0)}%`} />
                         <DataRow label="Lead Time" value={`${s.lead_time_days} Days`} />
@@ -262,19 +262,6 @@ const App = () => {
   const renderSettingsView = () => (
     <div className="max-w-3xl animate-in fade-in zoom-in-95 duration-500 mx-auto pt-10">
       <h2 className="text-3xl font-black tracking-tighter uppercase italic text-white mb-12">System Settings</h2>
-      <div className={`p-10 rounded-[2.5rem] border transition-all duration-700 ${isExpertMode ? 'bg-blue-600/10 border-blue-500/30 shadow-2xl' : 'bg-slate-900/40 border-white/5'}`}>
-        <div className="flex items-center justify-between">
-          <div className="space-y-2">
-            <span className="text-[10px] font-bold text-blue-400 uppercase tracking-[0.2em]">Diagnostic Access</span>
-            <h3 className="font-bold text-xl text-slate-100">XAI Diagnostic Mode</h3>
-            <p className="text-sm text-slate-500 max-w-md">Schaltet erweiterte Random Forest Analysen und Experten-Reiter frei.</p>
-          </div>
-          <label className="relative inline-flex items-center cursor-pointer">
-            <input type="checkbox" className="sr-only peer" checked={isExpertMode} onChange={() => setIsExpertMode(!isExpertMode)} />
-            <div className="w-16 h-9 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[4px] after:left-[4px] after:bg-slate-400 after:rounded-full after:h-7 after:w-7 after:transition-all peer-checked:bg-blue-600 peer-checked:after:bg-white"></div>
-          </label>
-        </div>
-      </div>
     </div>
   );
 
@@ -295,22 +282,50 @@ const App = () => {
             <ChevronDown size={20} className={`transform transition-transform duration-500 ${isSidebarExpanded ? 'rotate-90' : '-rotate-90'}`} />
           </button>
         </div>
-        <nav className="flex-grow mt-8 px-3 space-y-2">
+        <nav className="grow mt-8 px-3 space-y-2">
           {visibleNavItems.map((item) => (
             <div key={item.id} onClick={() => setActiveTab(item.id)}
               className={`flex items-center p-4 rounded-2xl cursor-pointer transition-all group relative
                 ${activeTab === item.id ? 'bg-blue-600/15 text-blue-400 border border-blue-500/20 shadow-lg shadow-blue-900/10' : 'hover:bg-white/5 text-slate-500 hover:text-slate-200'}`}
             >
-              <div className="min-w-[24px] flex justify-center">{item.icon}</div>
+              <div className="min-w-6 flex justify-center">{item.icon}</div>
               {isSidebarExpanded && <span className="ml-4 font-bold tracking-tight">{item.label}</span>}
             </div>
           ))}
         </nav>
+
+        {/* NEU: EXPERT MODE SWITCH AM UNTEREN ENDE */}
+        <div className="p-4 border-t border-white/5 bg-black/20">
+            <div className={`flex items-center ${isSidebarExpanded ? 'justify-between px-2' : 'justify-center'}`}>
+            {isSidebarExpanded && (
+                <div className="flex flex-col">
+                <span className="text-[9px] font-black text-blue-500 uppercase tracking-widest">Expert</span>
+                </div>
+            )}
+            <label className="relative inline-flex items-center cursor-pointer">
+                <input 
+                type="checkbox" 
+                className="sr-only peer" 
+                checked={isExpertMode} 
+                onChange={() => setIsExpertMode(!isExpertMode)} 
+                />
+                <div className={`
+                ${isSidebarExpanded ? 'w-11 h-6' : 'w-8 h-4'} 
+                bg-slate-800 rounded-full peer 
+                peer-checked:after:translate-x-full 
+                after:content-[''] after:absolute after:top-0.5 after:left-0.5 
+                after:bg-slate-400 after:rounded-full 
+                ${isSidebarExpanded ? 'after:h-5 after:w-5' : 'after:h-3 after:w-3'} 
+                after:transition-all peer-checked:bg-blue-600 peer-checked:after:bg-white
+                `}></div>
+            </label>
+            </div>
+        </div>
       </aside>
 
       {/* MAIN CONTENT AREA */}
-      <main className={`flex-grow transition-all duration-300 relative ${isSidebarExpanded ? 'ml-64' : 'ml-20'}`}>
-        <div className="p-12 max-w-[1600px] mx-auto">
+      <main className={`grow transition-all duration-300 relative ${isSidebarExpanded ? 'ml-64' : 'ml-20'}`}>
+        <div className="p-12 max-w-400 mx-auto">
           
           {/* TAB: DASHBOARD */}
           {activeTab === 'dashboard' && renderDashboardView()}

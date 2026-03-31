@@ -71,7 +71,24 @@ const DecisionLogicView = ({ judgeCandidates }) => {
 
   return (
     <div className="animate-in fade-in slide-in-from-bottom-8 duration-1000">
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
+      
+      {/* HEADER BANNER - Identisch zum Dashboard/Insights, aber ohne Switch */}
+      <div className="sticky top-0 z-40 pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
+        <div className="flex justify-between items-center bg-slate-900/40 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto min-h-21"> 
+          {/* min-h-[84px] sorgt dafür, dass die Box genau so hoch bleibt wie die mit Untertext */}
+          
+          <div className="flex items-center gap-3">
+            <h2 className="text-3xl font-black tracking-tighter uppercase italic text-white flex items-center gap-3">
+              <Binary className="text-blue-500" /> Decision Logic
+            </h2>
+          </div>
+
+    {/* Optionaler Platzhalter rechts, damit die Flex-Box stabil bleibt */}
+    <div className="w-10"></div> 
+  </div>
+</div>
+      
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-8 mt-8">
         
         {/* SIDEBAR SELECTION */}
         <div className="lg:col-span-1 space-y-6">
@@ -92,7 +109,7 @@ const DecisionLogicView = ({ judgeCandidates }) => {
 
             <div className="h-px bg-white/5 mb-6" />
 
-            <div className="space-y-2 max-h-[500px] overflow-y-auto pr-2 custom-scrollbar">
+            <div className="space-y-2 max-h-125 overflow-y-auto pr-2 custom-scrollbar">
               {allCandidates.map((c, i) => (
                 <button 
                   key={i} 
