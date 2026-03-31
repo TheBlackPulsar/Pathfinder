@@ -4,10 +4,6 @@ https://uni-kl-de.zoom-x.de/j/61307444370?pwd=KuupqrNIQ8erKGYG5EBUrVHoRfvQCj.1
 
 Offene To-Dos:
 
-- Expert Button verschieben und permanent machen
-
-- Top Banner in Decision Logic einfügen und beide auf Größe des Main Banners anpassen
-
 - Confusion Matrix Box etwas Kleiner / Schriftfarbe
 
 - Rabattlogik für neue Parameter
@@ -21,3 +17,7 @@ Offene To-Dos:
 - Eventuell fehlende Werte in Kacheln einfügen
 
 - (optional) Weltkarte
+
+Abklären:
+
+- Expert Button verschieben und permanent machen (In Sidebar verlagert)
