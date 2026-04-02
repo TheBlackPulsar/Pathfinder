@@ -16,25 +16,41 @@ const DecisionLogicView = ({ judgeCandidates }) => {
 
   const allCandidates = judgeCandidates ? Object.values(judgeCandidates).flat().slice(0, 25) : [];
 
-  const fetchLogic = useCallback(async (inputData, targetLevel) => {
+  const fetchLogic = useCallback(async (inputData, targetLevel, partId = 1) => {
     setIsLoading(true);
     try {
       setSample(inputData);
+      
+      // 1. URL mit Query-Parametern für das Backend vorbereiten
+      const queryPath = `?model_type=${targetLevel}&part_id=${partId}`;
+      
+      // 2. Parallele Requests abfeuern
       const [shapRes, anchorRes] = await Promise.all([
-        fetch(`${API_BASE}/shap_values?model_type=${targetLevel}`, {
+        fetch(`${API_BASE}/shap_values${queryPath}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(inputData)
         }),
-        fetch(`${API_BASE}/anchors?model_type=${targetLevel}`, {
+        fetch(`${API_BASE}/anchors${queryPath}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(inputData)
         })
       ]);
 
-      setShap(await shapRes.json());
-      setAnchors(await anchorRes.json());
+      // 3. Fehlerprüfung (Wichtig!)
+      if (!shapRes.ok || !anchorRes.ok) {
+        throw new Error("Fehler beim Abrufen der KI-Logik");
+      }
+
+      // 4. Daten EINMALIG extrahieren
+      const shapData = await shapRes.json();
+      const anchorData = await anchorRes.json();
+      
+      // 5. State setzen
+      setShap(shapData);
+      setAnchors(anchorData);
+
     } catch (err) {
       console.error("XAI Fetch Error:", err);
     } finally {
@@ -56,6 +72,7 @@ const DecisionLogicView = ({ judgeCandidates }) => {
   const handleCandidateSelect = (candidate, index) => {
     setMode('judge');
     setSelectedIdx(index);
+    
     const judgeInput = {
       geo_spread: candidate.geo_spread || 40.0,
       tech_diversity: candidate.tech_diversity || 2,
@@ -64,7 +81,9 @@ const DecisionLogicView = ({ judgeCandidates }) => {
       avg_reliability: candidate.reliability || 0.8,
       total_cost_norm: (candidate.price / 2000) || 0.5
     };
-    fetchLogic(judgeInput, 'judge');
+
+    // Auch hier: part_id mitschicken (selbst wenn der Judge sie aktuell global nutzt)
+    fetchLogic(judgeInput, 'judge', candidate.part_id);
   };
 
   useEffect(() => { handleRandomScout(); }, []);
