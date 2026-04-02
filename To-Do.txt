@@ -4,11 +4,13 @@ https://uni-kl-de.zoom-x.de/j/61307444370?pwd=KuupqrNIQ8erKGYG5EBUrVHoRfvQCj.1
 
 Offene To-Dos:
 
-- Confusion Matrix Box etwas Kleiner / Schriftfarbe
+- 1 Scout pro Material (Rabattlogik für neue Parameter überprüfen)
 
-- Rabattlogik für neue Parameter
+- Zusammensetzung Stability überprüfen
 
-- 1 Scout pro Material
+- Ausgaben aufgeklappe Kacheln überprüfen
+
+- Data Upload prüfen
 
 - Confidence Score / Uncertainty
 
@@ -21,3 +23,5 @@ Offene To-Dos:
 Abklären:
 
 - Expert Button verschieben und permanent machen (In Sidebar verlagert)
+
+- Confusion Matrix Box Schriftfarbe
