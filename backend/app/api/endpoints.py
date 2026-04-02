@@ -1,9 +1,10 @@
 from app.core.data_gen import run_data_generation
-from fastapi import APIRouter, HTTPException, Body
+from fastapi import APIRouter, HTTPException, UploadFile, File, Body
 from app.core.engine import SupplyChainAI
 import pandas as pd
 import os
 import joblib
+import shutil
 
 router = APIRouter()
 ai = SupplyChainAI()
@@ -105,6 +106,16 @@ def get_stable_top_5(p_id, df, ai_model):
         by=['scout_score', 'price'], 
         ascending=[False, True]
     ).head(5).to_dict(orient='records')
+
+@router.post("/upload_csv")
+async def upload_csv(file: UploadFile = File(...)):
+    target_path = r"E:\Pathlight\backend\supply_chain_data.csv"
+    try:
+        with open(target_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+        return {"status": "success", "message": f"Datei erfolgreich nach {target_path} kopiert."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Upload fehlgeschlagen: {str(e)}")
 
 @router.get("/proposals/{part_id}")
 def get_proposals(part_id: int):
