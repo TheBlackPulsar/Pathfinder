@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   RefreshCcw, ShieldCheck, Loader2, ChevronDown, 
-  LayoutDashboard, Settings, Activity, Binary, Zap 
+  LayoutDashboard, Settings, Activity, Binary, Zap,
+  Package, Save, Check
 } from 'lucide-react';
 
 // IMPORT DER EXTERNEN KOMPONENTEN
@@ -37,6 +38,9 @@ const App = () => {
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [orderQuantity, setOrderQuantity] = useState(1000);
+  const [isSaving, setIsSaving] = useState(false);
+  const [showSuccess, setShowSuccess] = useState(false);
   
   // --- Visual States (Paths) ---
   const [coords, setCoords] = useState({});
@@ -47,7 +51,6 @@ const App = () => {
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} />, minLevel: 'user' },
     { id: 'analytics', label: 'Model Insights', icon: <Activity size={20} />, minLevel: 'expert' },
     { id: 'logic', label: 'Decision Logic', icon: <Binary size={20} />, minLevel: 'expert' },
-    { id: 'stress', label: 'Stress Test', icon: <Zap size={20} />, minLevel: 'expert' },
     { id: 'settings', label: 'Settings', icon: <Settings size={20} />, minLevel: 'user' },
   ];
 
@@ -55,29 +58,50 @@ const App = () => {
 
   // --- Logik: Data Fetching ---
   const initDashboard = async () => {
-    setIsLoading(true);
-    try {
-      const optRes = await fetch(`${API_BASE}/optimize`, { method: 'POST' });
-      const optData = await optRes.json();
-      const recommended = {};
-      const supplierData = {};
-      
-      for (let pId = 1; pId <= 5; pId++) {
-        const propRes = await fetch(`${API_BASE}/proposals/${pId}`);
-        const propData = await propRes.json();
-        supplierData[pId] = propData.proposals;
-        const rec = optData.recommended_selection.find(s => Number(s.part_id) === pId);
-        if (rec) recommended[pId] = rec.supplier_name;
-      }
+    setIsLoading(true);
+    try {
+      // 1. Die KI-Optimierung für die gesamte Kette abfragen
+      const optRes = await fetch(`${API_BASE}/optimize`, { method: 'POST' });
+      const optData = await optRes.json();
+      
+      const recommended = {};
+      const supplierData = {};
+      
+      // 2. Für jedes der 5 Bauteile die verfügbaren Lieferanten (Proposals) laden
+      for (let pId = 1; pId <= 5; pId++) {
+        const propRes = await fetch(`${API_BASE}/proposals/${pId}`);
+        const propData = await propRes.json();
+        
+        // WICHTIG: Wir injizieren die pId in jedes Lieferanten-Objekt.
+        // So weiß die 'DecisionLogicView' später ohne Nutzereingabe, 
+        // welche Modell-ID sie für die XAI-Analyse (SHAP/Anchors) nutzen muss.
+        supplierData[pId] = propData.proposals.map(supplier => ({
+          ...supplier,
+          part_id: pId 
+        }));
+        
+        // Die Empfehlung der KI für dieses spezifische Bauteil extrahieren
+        const rec = optData.recommended_selection.find(s => Number(s.part_id) === pId);
+        if (rec) {
+          recommended[pId] = rec.supplier_name;
+        }
+      }
 
-      setData(supplierData);
-      setAiChoice(recommended);
-      setUserSelection(recommended);
-      setEvaluation(optData);
-      setAiEvaluation(optData);
-    } catch (err) { console.error("Init failed:", err); } 
-    finally { setIsLoading(false); }
-  };
+      // 3. States synchronisieren
+      setData(supplierData);          // Alle verfügbaren Optionen pro Part
+      setAiChoice(recommended);       // Die "blaue" Ideallinie der KI
+      setUserSelection(recommended);  // Die "gelbe" Linie des Nutzers (initial identisch)
+      
+      // Evaluation-Daten (Kosten, Risiko) für den Header speichern
+      setEvaluation(optData);
+      setAiEvaluation(optData);
+      
+    } catch (err) { 
+      console.error("Init failed:", err); 
+    } finally { 
+      setIsLoading(false); 
+    }
+  };
 
     const handleGenerateData = async () => {
       setIsGenerating(true);
@@ -117,6 +141,37 @@ const App = () => {
       console.error("Upload failed:", err);
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  const handleSaveSettings = async () => {
+    setIsSaving(true);
+    try {
+      // 1. Den echten API-Call ausführen
+      const res = await fetch(`${API_BASE}/settings`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ 
+          default_order_quantity: orderQuantity 
+        }),
+      });
+
+      if (!res.ok) throw new Error("Fehler beim Speichern der Einstellungen");
+
+      // 2. WICHTIG: Dashboard neu initialisieren
+      // Da die Preise im Backend von der Menge abhängen, müssen wir 
+      // die Daten neu laden, um die neuen Kosten im UI zu sehen.
+      await initDashboard(); 
+
+      setShowSuccess(true);
+      setTimeout(() => setShowSuccess(false), 2000);
+    } catch (err) {
+      console.error("Save Settings failed:", err);
+      alert("Einstellungen konnten nicht gespeichert werden.");
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -347,13 +402,13 @@ const App = () => {
       <div className="bg-slate-900/40 p-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 backdrop-blur-md flex flex-col justify-between">
         <div>
             <div className="flex items-center gap-3 mb-4">
-            <div className="p-2 bg-emerald-500/10 rounded-lg border border-emerald-500/20">
-                <Activity size={20} className="text-emerald-400" />
+            <div className="p-2 bg-blue-500/10 rounded-lg border border-blue-500/20">
+                <Activity size={20} className="text-blue-400" />
             </div>
             <h3 className="text-xl font-bold text-white tracking-tight">CSV Import</h3>
             </div>
             <p className="text-xs text-slate-500 font-mono uppercase tracking-widest leading-relaxed mb-8">
-            Überschreibt die lokale <code className="text-emerald-500/70">.csv</code> mit einer eigenen Datei.
+            Überschreibt die lokale <code className="text-blue-500/70">.csv</code> mit einer eigenen Datei.
             </p>
         </div>
 
@@ -361,7 +416,7 @@ const App = () => {
                 relative flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-black transition-all duration-300 cursor-pointer overflow-hidden
                 ${isUploading 
             ? 'bg-slate-800 text-slate-500 cursor-not-allowed' 
-                : 'bg-emerald-600/10 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-500/20 shadow-lg shadow-emerald-900/20 active:scale-95 group'}
+                : 'bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 shadow-lg shadow-blue-900/20 active:scale-95 group'}
               `}>
                 <input 
                 type="file" 
@@ -380,6 +435,73 @@ const App = () => {
                 </span>
             </label>
         </div>
+      </div>
+      {/* ORDER QUANTITY CARD */}
+      <div className="bg-slate-900/40 p-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 backdrop-blur-md flex flex-col justify-between">
+        <div>
+          <div className="flex items-center gap-3 mb-4">
+            <div className="p-2 bg-blue-500/10 rounded-lg border border-blue-500/20">
+              <Package size={20} className="text-blue-400" />
+            </div>
+            <h3 className="text-xl font-bold text-white tracking-tight">Standardmenge</h3>
+          </div>
+          <p className="text-xs text-slate-500 font-mono uppercase tracking-widest leading-relaxed mb-8">
+            Definiert die globale <code className="text-blue-500/70">order_quantity</code> für die Kostenkalkulation.
+          </p>
+          
+          <div className="relative mb-8">
+            <input 
+              type="number"
+              min="0"
+              value={orderQuantity}
+              onChange={(e) => setOrderQuantity(Math.max(0, parseInt(e.target.value) || 0))}
+              className={`
+                w-full 
+                bg-black/40 
+                border border-white/10 
+                rounded-xl 
+                px-4 py-3 
+                text-blue-400 
+                font-mono text-xl 
+                
+                /* --- HIER SIND DIE FIXES --- */
+                focus:outline-none          /* Schaltet die weiße Standard-Box aus */
+                focus:ring-2               /* Aktiviert einen neuen, dünnen Ring */
+                focus:ring-blue-500/40   /* Setzt die Farbe auf Lila mit 40% Deckkraft */
+                focus:border-blue-500/50  /* Optional: Macht den Rahmen selbst auch lila */
+                
+                transition-all duration-200 /* Für einen weichen Übergang */
+              `}
+            />
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[10px] text-slate-600 uppercase font-black tracking-widest pointer-events-none">
+              Units
+            </span>
+          </div>
+        </div>
+
+        <button
+          onClick={handleSaveSettings}
+          disabled={isSaving}
+          className={`
+            relative flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-black transition-all duration-300 overflow-hidden
+            ${isSaving 
+              ? 'bg-slate-800 text-slate-500' 
+              : showSuccess 
+                ? 'bg-blue-500/20 text-blue-400 border border-blue-500/40'
+                : 'bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 shadow-lg shadow-blue-900/20 active:scale-95 group'}
+          `}
+        >
+          {isSaving ? (
+            <Loader2 className="animate-spin" size={18} />
+          ) : showSuccess ? (
+            <Check size={18} />
+          ) : (
+            <Save size={18} className="group-hover:-translate-y-0.5 transition-transform" />
+          )}
+          <span className="uppercase tracking-widest text-[10px]">
+            {isSaving ? 'Speichere...' : showSuccess ? 'Gespeichert' : 'Einstellung übernehmen'}
+          </span>
+        </button>
       </div>
     </div>
   );
@@ -451,13 +573,6 @@ const App = () => {
           {/* TAB: SETTINGS */}
           {activeTab === 'settings' && renderSettingsView()}
           
-          {/* TAB: STRESS TEST (PLATZHALTER) */}
-          {activeTab === 'stress' && (
-            <div className="h-[70vh] flex flex-col items-center justify-center text-slate-700">
-               <Zap size={64} className="mb-6 opacity-10 animate-pulse text-emerald-500" />
-               <p className="font-mono text-[10px] tracking-[0.5em] uppercase">Initialisiere Stress-Test Modul...</p>
-            </div>
-          )}
         </div>
       </main>
     </div>

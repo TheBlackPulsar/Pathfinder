@@ -4,6 +4,8 @@ https://uni-kl-de.zoom-x.de/j/61307444370?pwd=KuupqrNIQ8erKGYG5EBUrVHoRfvQCj.1
 
 Offene To-Dos:
 
+- Button für Training in die Settings
+
 - 1 Scout pro Material (Rabattlogik für neue Parameter überprüfen)
 
 - Zusammensetzung Stability überprüfen
@@ -12,11 +14,15 @@ Offene To-Dos:
 
 - Data Upload prüfen
 
+- Reiter irgendwo bei Model Insights zur Definierung des gewünschten Scout
+
 - Confidence Score / Uncertainty
 
 - Neue Darstellungfür Pfad einfügen
 
 - Eventuell fehlende Werte in Kacheln einfügen
+
+- (optional) compliance rules für jeden scout individuell / eventuell auch im frontend anpassbar
 
 - (optional) Weltkarte
 

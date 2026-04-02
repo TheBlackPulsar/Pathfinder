@@ -5,10 +5,16 @@ import pandas as pd
 import os
 import joblib
 import shutil
+import json
+from pydantic import BaseModel
 
 router = APIRouter()
 ai = SupplyChainAI()
 DATA_FILE = "supply_chain_data.csv"
+SETTINGS_FILE = "app/core/settings.json"
+
+class Settings(BaseModel):
+    default_order_quantity: int
 
 @router.post("/train")
 def train_route():
@@ -57,51 +63,35 @@ def generate_data():
         raise HTTPException(status_code=500, detail=f"Fehler bei der Datengenerierung: {str(e)}")
 
 @router.post("/shap_values")
-def shap_route(data: dict, model_type: str = "scout"):
-    """
-    data: Erwartet ein Dictionary der Features, z.B. {"price": 100, ...}
-    """
+def shap_route(data: dict, model_type: str = "scout", part_id: int = 1): # part_id hinzugefügt
     try:
-        # Wir zwingen Pandas, das Dictionary als eine Zeile (Row) zu interpretieren
         input_df = pd.DataFrame([data])
-        
-        # DEBUG-PRINT: Schau in dein Terminal, was hier ausgegeben wird!
-        print(f"Empfangene Spalten: {input_df.columns.tolist()}")
-        
-        return ai.get_shap_values(input_df, model_type)
+        # Reicht die part_id an die Engine weiter
+        return ai.get_shap_values(input_df, model_type, part_id=part_id)
     except Exception as e:
-        # Wir geben den Fehler detaillierter zurück
-        raise HTTPException(status_code=400, detail=f"Datenformat-Fehler: {str(e)}")
-    
+        raise HTTPException(status_code=400, detail=str(e))
+
 @router.post("/anchors")
-def anchor_route(data: dict, model_type: str = "scout"):
+def anchor_route(data: dict, model_type: str = "scout", part_id: int = 1): # part_id hinzugefügt
     try:
-        if not os.path.exists(DATA_FILE):
-            raise HTTPException(status_code=404, detail="Datenbasis fehlt")
-            
-        df_all = pd.read_csv(DATA_FILE)
-        
-        # Für den Judge brauchen wir das Expert-Dataset als Referenz
-        if model_type == "judge":
-            df_ref = ai._generate_expert_dataset(df_all, iterations=500)
-        else:
-            df_ref = df_all
-            
         input_df = pd.DataFrame([data])
-        return ai.get_anchor_explanation(input_df, model_type, df_ref)
-        
+        return ai.get_anchor_explanation(input_df, model_type, part_id=part_id)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Anchor-Fehler: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
     
 def get_stable_top_5(p_id, df, ai_model):
     part_df = df[df['part_id'] == p_id].copy()
     if part_df.empty: return []
     
-    X = part_df[ai_model.scout_features]
-    # Scout berechnet die Qualität
-    part_df['scout_score'] = ai_model.scout_model.predict_proba(X)[:, 1]
+    # NEU: Den spezifischen Scout für diese ID holen
+    model = ai_model.scout_models.get(int(p_id))
     
-    # STABILE SORTIERUNG: Erst Score, dann Preis als Tie-Breaker
+    if model:
+        X = part_df[ai_model.scout_features]
+        part_df['scout_score'] = model.predict_proba(X)[:, 1]
+    else:
+        part_df['scout_score'] = 0.0 # Fallback
+    
     return part_df.sort_values(
         by=['scout_score', 'price'], 
         ascending=[False, True]
@@ -116,6 +106,15 @@ async def upload_csv(file: UploadFile = File(...)):
         return {"status": "success", "message": f"Datei erfolgreich nach {target_path} kopiert."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Upload fehlgeschlagen: {str(e)}")
+    
+@router.post("/settings")
+def update_settings(settings: Settings):
+    try:
+        with open(SETTINGS_FILE, "w") as f:
+            json.dump(settings.dict(), f)
+        return {"message": "Settings updated successfully"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/proposals/{part_id}")
 def get_proposals(part_id: int):
@@ -123,19 +122,27 @@ def get_proposals(part_id: int):
     return {"part_id": part_id, "proposals": get_stable_top_5(part_id, df, ai)}
     
 @router.get("/feature_importance")
-def feature_importance_route(model_type: str = "scout"):
-    """Liefert die Wichtigkeit der einzelnen Features (Bar-Chart Input)"""
-    importance = ai.get_feature_importance(model_type)
+def feature_importance_route(model_type: str = "scout", part_id: int = 1):
+    # part_id wird jetzt an die Engine übergeben
+    importance = ai.get_feature_importance(model_type, part_id=part_id)
     if not importance:
-        raise HTTPException(status_code=400, detail="Modell nicht trainiert")
+        raise HTTPException(status_code=400, detail="Modell nicht gefunden")
     return importance
 
 @router.get("/confusion_matrix")
-def confusion_route(model_type: str = "scout"):
+def confusion_route(model_type: str = "scout", part_id: int = 1):
     metrics = joblib.load("models/metrics.pkl")
+    
+    # Bei Scouts müssen wir jetzt in die Unter-Struktur schauen
+    if model_type == "scout":
+        # Erwartet in metrics.pkl: {"scout": {1: [[...]], 2: [[...]]}, "judge": [[...]]}
+        matrix = metrics["scout"].get(int(part_id), metrics["scout"].get(1))
+    else:
+        matrix = metrics["judge"]
+        
     return {
         "labels": ["Geringes Risiko", "Hohes Risiko"],
-        "matrix": metrics[model_type]
+        "matrix": matrix
     }
 
 @router.get("/sample_data")
@@ -147,15 +154,15 @@ def sample_data_route(model_type: str = "scout"):
         df_all = pd.read_csv(DATA_FILE)
 
         if model_type == "scout":
-            # Wählt einen zufälligen einzelnen Lieferanten
-            sample = df_all[ai.scout_features].sample(1).iloc[0].to_dict()
-            return sample
+            # Wir nehmen ein Sample der Features UND die part_id
+            # Das ist wichtig, damit das Frontend weiß, zu welcher ID das Sample gehört
+            sample_row = df_all[list(ai.scout_features) + ['part_id']].sample(1).iloc[0]
+            return sample_row.to_dict()
 
         elif model_type == "judge":
-            # Wir simulieren eine komplette Kette (25 Teile)
-            # Wir wählen für jede part_id (1-25) zufällig einen Lieferanten
+            all_part_ids = df_all['part_id'].unique()
             random_chain = []
-            for p_id in range(1, 26):
+            for p_id in all_part_ids:
                 part_suppliers = df_all[df_all['part_id'] == p_id]
                 if not part_suppliers.empty:
                     random_chain.append(part_suppliers.sample(1).iloc[0])
@@ -164,8 +171,14 @@ def sample_data_route(model_type: str = "scout"):
             
             # Jetzt lassen wir die Engine die Features für diese Kette berechnen
             # Das gibt uns exakt das Format, das der Judge für SHAP braucht
-            chain_features = ai._calculate_judge_features(chain_df)
-            return chain_features
+            return ai._calculate_judge_features(chain_df)
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+    
+@router.get("/settings", response_model=Settings)
+def get_settings():
+    if not os.path.exists(SETTINGS_FILE):
+        return {"default_order_quantity": 1000}
+    with open(SETTINGS_FILE, "r") as f:
+        return json.load(f)
