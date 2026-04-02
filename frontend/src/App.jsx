@@ -35,6 +35,8 @@ const App = () => {
   const [aiEvaluation, setAiEvaluation] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isEvaluating, setIsEvaluating] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
   
   // --- Visual States (Paths) ---
   const [coords, setCoords] = useState({});
@@ -76,6 +78,47 @@ const App = () => {
     } catch (err) { console.error("Init failed:", err); } 
     finally { setIsLoading(false); }
   };
+
+    const handleGenerateData = async () => {
+      setIsGenerating(true);
+      try {
+        const res = await fetch(`${API_BASE}/generate_data`, { method: 'POST' });
+        const result = await res.json();
+        if (result.status === "success") {
+          // Nach der Generierung das Dashboard neu laden, um die neuen Daten zu sehen
+          await initDashboard();
+        }
+      } catch (err) {
+        console.error("DataGen failed:", err);
+      } finally {
+        setIsGenerating(false);
+      }
+    };
+
+    const handleFileUpload = async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    setIsUploading(true);
+    try {
+      const res = await fetch(`${API_BASE}/upload_csv`, {
+        method: 'POST',
+        body: formData,
+      });
+      const result = await res.json();
+      if (result.status === "success") {
+        alert("CSV erfolgreich hochgeladen und lokal gespeichert.");
+        await initDashboard(); // Daten neu laden
+      }
+    } catch (err) {
+      console.error("Upload failed:", err);
+    } finally {
+      setIsUploading(false);
+    }
+  };
 
   const runEvaluation = async (selection) => {
     setIsEvaluating(true);
@@ -260,17 +303,86 @@ const App = () => {
   );
 
   const renderSettingsView = () => (
-    <div className="max-w-3xl animate-in fade-in zoom-in-95 duration-500 mx-auto pt-10">
-      <h2 className="text-3xl font-black tracking-tighter uppercase italic text-white mb-12">System Settings</h2>
-    </div>
-  );
+    <div className="max-w-4xl animate-in fade-in zoom-in-95 duration-500 mx-auto pt-10 px-6">
+      <h2 className="text-3xl font-black tracking-tighter uppercase italic text-white mb-12">
+        System Settings
+      </h2>
 
-  if (isLoading) return (
-    <div className="h-screen bg-slate-950 flex flex-col items-center justify-center text-white font-mono">
-      <Loader2 className="animate-spin text-blue-500 mb-4" size={48} />
-      <p className="text-slate-500 text-xs tracking-[0.4em] uppercase animate-pulse">Initializing Pathfinder...</p>
-    </div>
-  );
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {/* DATA MANAGEMENT CARD */}
+        <div className="bg-slate-900/40 p-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 backdrop-blur-md flex flex-col justify-between">
+          <div>
+            <div className="flex items-center gap-3 mb-4">
+              <div className="p-2 bg-blue-500/10 rounded-lg border border-blue-500/20">
+                <Binary size={20} className="text-blue-400" />
+              </div>
+              <h3 className="text-xl font-bold text-white tracking-tight">Datengenerierung</h3>
+            </div>
+            <p className="text-xs text-slate-500 font-mono uppercase tracking-widest leading-relaxed mb-8">
+              Generiert einen neuen synthtischen Pathfinder Datensatz und ersetzt den Alten.
+            </p>
+          </div>
+
+          <button
+            onClick={handleGenerateData}
+            disabled={isGenerating}
+            className={`
+              relative flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-black transition-all duration-300 overflow-hidden
+              ${isGenerating 
+                ? 'bg-slate-800 text-slate-500 cursor-not-allowed' 
+                : 'bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 shadow-lg shadow-blue-900/20 active:scale-95 group'}
+            `}
+          >
+            {isGenerating ? (
+              <Loader2 className="animate-spin" size={18} />
+            ) : (
+              <RefreshCcw size={18} className="group-hover:rotate-180 transition-transform duration-700" />
+            )}
+            <span className="uppercase tracking-widest text-[10px]">
+              {isGenerating ? 'Wird generiert...' : 'Datensatz generieren'}
+            </span>
+          </button>
+        </div>
+      {/* CSV UPLOAD CARD */}
+      <div className="bg-slate-900/40 p-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 backdrop-blur-md flex flex-col justify-between">
+        <div>
+            <div className="flex items-center gap-3 mb-4">
+            <div className="p-2 bg-emerald-500/10 rounded-lg border border-emerald-500/20">
+                <Activity size={20} className="text-emerald-400" />
+            </div>
+            <h3 className="text-xl font-bold text-white tracking-tight">CSV Import</h3>
+            </div>
+            <p className="text-xs text-slate-500 font-mono uppercase tracking-widest leading-relaxed mb-8">
+            Überschreibt die lokale <code className="text-emerald-500/70">.csv</code> mit einer eigenen Datei.
+            </p>
+        </div>
+
+            <label className={`
+                relative flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-black transition-all duration-300 cursor-pointer overflow-hidden
+                ${isUploading 
+            ? 'bg-slate-800 text-slate-500 cursor-not-allowed' 
+                : 'bg-emerald-600/10 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-500/20 shadow-lg shadow-emerald-900/20 active:scale-95 group'}
+              `}>
+                <input 
+                type="file" 
+                className="hidden" 
+                accept=".csv" 
+                onChange={handleFileUpload} 
+                disabled={isUploading}
+                />
+                {isUploading ? (
+                <Loader2 className="animate-spin" size={18} />
+                ) : (
+                <Zap size={18} />
+                )}
+                <span className="uppercase tracking-widest text-[10px]">
+                {isUploading ? 'Kopiere Datei...' : 'CSV Datei auswählen'}
+                </span>
+            </label>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="flex bg-slate-950 min-h-screen text-slate-200 font-sans selection:bg-blue-500/30">
