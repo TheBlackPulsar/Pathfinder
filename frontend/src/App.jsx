@@ -13,11 +13,13 @@ const API_BASE = "http://localhost:8000/api/v1";
 
 // --- Hilfskomponente für Datenzeilen ---
 const DataRow = ({ label, value, highlight = false, expertOnly = false }) => (
-  <div className={`flex justify-between items-center border-b border-white/5 pb-1.5 last:border-0 ${expertOnly ? 'bg-blue-500/5 px-1 rounded my-0.5' : ''}`}>
-    <span className="text-[10px] text-slate-500 uppercase font-semibold tracking-tight">
-      {label} {expertOnly && <span className="text-[8px] text-blue-400/60 ml-1 font-mono">[XAI]</span>}
+  <div className={`flex justify-between items-center border-b border-white/5 py-1 last:border-0 ${expertOnly ? 'bg-blue-500/5 px-1 rounded my-0.5' : ''}`}>
+    <span className="text-[9px] text-slate-500 uppercase font-bold tracking-tight">
+      {label}
     </span>
-    <span className={`text-xs font-mono ${highlight ? 'text-red-400' : 'text-slate-300'}`}>{value}</span>
+    <span className={`text-[11px] font-mono font-medium ${highlight ? 'text-red-400' : 'text-slate-300'}`}>
+      {value}
+    </span>
   </div>
 );
 
@@ -322,17 +324,18 @@ const App = () => {
                     <div onClick={(e) => { e.stopPropagation(); setExpandedSuppliers(prev => prev.includes(refKey) ? prev.filter(id => id !== refKey) : [...prev, refKey]); }} className="h-8 border-t border-white/3 flex items-center justify-center cursor-pointer hover:bg-white/5">
                       <ChevronDown size={18} className={`text-slate-600 transition-all duration-500 ${isExpanded ? 'rotate-180 text-blue-400' : ''}`} />
                     </div>
-                    <div className={`px-6 bg-black/20 transition-all duration-500 ease-in-out overflow-hidden ${isExpanded ? 'max-h-125 py-6 border-t border-white/3' : 'max-h-0'}`}>
-                      <div className="space-y-4">
+                    <div className={`px-4 bg-black/20 transition-all duration-500 ease-in-out overflow-hidden ${isExpanded ? 'max-h-125 py-4 border-t border-white/3' : 'max-h-0'}`}>
+                      <div className="space-y-1">
                         <DataRow label="Reliability" value={`${(s.reliability * 100).toFixed(0)}%`} />
                         <DataRow label="Lead Time" value={`${s.lead_time_days} Days`} />
-                        {isExpertMode && (
-                          <>
-                            <DataRow label="RF Confidence" value={`${(s.scout_score * 10).toFixed(1)}%`} expertOnly />
-                            <DataRow label="Gini Index" value="0.124" expertOnly />
-                          </>
-                        )}
                         <DataRow label="Country Risk" value={`${(s.country_risk * 100).toFixed(0)}%`} highlight={s.country_risk > 0.4} />
+                        <DataRow label="CO2 / Unit" value={`${s.co2_per_unit || '1.2'} kg`} />
+                        <DataRow 
+                          label="Discount" 
+                          value={`${((s.discount_percent || 0) * 100).toFixed(0)}% (> ${s.discount_threshold || 5000})`} 
+                        />
+                        <DataRow label="Norm System" value={s.norm_system || 'ISO 9001'} expertOnly />
+                        <DataRow label="Tech Stack" value={s.tech_stack || 'Legacy'} expertOnly />
                       </div>
                     </div>
                   </div>
