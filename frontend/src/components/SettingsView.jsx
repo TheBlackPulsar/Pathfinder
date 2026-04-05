@@ -1,6 +1,7 @@
 import React from 'react';
 import { 
-  Binary, Activity, Package, RefreshCcw, Loader2, Zap, Save, Check, Cpu 
+  Binary, Activity, Package, RefreshCcw, Loader2, Zap, Save, Check, Cpu, 
+  Wrench
 } from 'lucide-react';
 
 const SettingsView = ({ 
@@ -26,6 +27,7 @@ const SettingsView = ({
           <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto min-h-20">
             <div className="space-y-1">
               <h1 className="text-3xl font-black italic tracking-tighter uppercase leading-none text-white flex items-center gap-4">
+                <Wrench size={20} className="text-blue-400" />
                 Settings
               </h1>
             </div>
