@@ -230,7 +230,6 @@ class SupplyChainAI:
         n_parts = len(df) if len(df) > 0 else 1
 
         return {
-            "geo_spread": float(df['country_risk'].std() * 100 if len(df) > 1 else 0),
             "tech_diversity": float(df['tech_stack'].nunique()),
             "norm_mismatch": float(1.0 if df['norm_system'].nunique() > 1 else 0.0),
             "max_country_risk": float(df['country_risk'].max()),

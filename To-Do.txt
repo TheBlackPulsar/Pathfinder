@@ -8,11 +8,11 @@ Offene To-Dos:
 
 - Zusammensetzung Stability überprüfen
 
-- Ausgaben aufgeklappe Kacheln überprüfen
-
 - Confidence Score / Uncertainty
 
-- Neue Darstellung für Pfad einfügen
+- Icons und Beschriftungen überprüfen
+
+- (optinal/besser) Anpassung Linie im Maintab
 
 - (optional) Unterschiedliche Mengen für Parts
 
