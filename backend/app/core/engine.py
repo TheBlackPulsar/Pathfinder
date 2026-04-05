@@ -22,7 +22,7 @@ class SupplyChainAI:
         self.settings_path = "app/core/settings.json"
         
         self.scout_features = ['price', 'reliability', 'lead_time_days', 'country_risk', 'co2_per_unit', 'discount_threshold', 'discount_percent']
-        self.judge_features = ['geo_spread', 'tech_diversity', 'norm_mismatch', 'max_country_risk', 'avg_reliability', 'total_cost_norm']
+        self.judge_features = ['tech_diversity', 'norm_mismatch', 'max_country_risk', 'avg_reliability', 'total_cost_norm']
         
         if not os.path.exists(self.model_dir):
             os.makedirs(self.model_dir)

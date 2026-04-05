@@ -4,23 +4,17 @@ https://uni-kl-de.zoom-x.de/j/61307444370?pwd=KuupqrNIQ8erKGYG5EBUrVHoRfvQCj.1
 
 Offene To-Dos:
 
-- Button für Training in die Settings
-
 - 1 Scout pro Material (Rabattlogik für neue Parameter überprüfen)
 
 - Zusammensetzung Stability überprüfen
 
 - Ausgaben aufgeklappe Kacheln überprüfen
 
-- Data Upload prüfen
-
-- Reiter irgendwo bei Model Insights zur Definierung des gewünschten Scout
-
 - Confidence Score / Uncertainty
 
-- Neue Darstellungfür Pfad einfügen
+- Neue Darstellung für Pfad einfügen
 
-- Eventuell fehlende Werte in Kacheln einfügen
+- (optional) Unterschiedliche Mengen für Parts
 
 - (optional) compliance rules für jeden scout individuell / eventuell auch im frontend anpassbar
 
@@ -29,5 +23,7 @@ Offene To-Dos:
 Abklären:
 
 - Expert Button verschieben und permanent machen (In Sidebar verlagert)
+
+- Position Scout Drop-Down okay?
 
 - Confusion Matrix Box Schriftfarbe
