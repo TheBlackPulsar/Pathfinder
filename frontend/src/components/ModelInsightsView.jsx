@@ -203,11 +203,11 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
                             style={{ opacity: value > 0 ? intensity : 0 }} 
                           />
                           <div className="relative z-10 flex flex-col items-center p-2 text-center">
-                            <div className="text-[8px] mb-1 font-bold uppercase tracking-[0.2em] text-white/60 leading-tight">
-                              {i === 0 && j === 0 && "True Neg"}
-                              {i === 0 && j === 1 && "False Pos"}
-                              {i === 1 && j === 0 && "False Neg"}
-                              {i === 1 && j === 1 && "True Pos"}
+                            <div className="text-[8px] mb-1 font-bold uppercase tracking-[0.2em] text-white leading-tight">
+                              {i === 0 && j === 0 && "True Negative"}
+                              {i === 0 && j === 1 && "False Positive"}
+                              {i === 1 && j === 0 && "False Negative"}
+                              {i === 1 && j === 1 && "True Positive"}
                             </div>
                             <div className="text-3xl font-mono font-black text-white drop-shadow-md">
                               {value}
@@ -225,7 +225,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
                   <div key={m.label} className="bg-slate-950/50 border border-white/5 p-3 rounded-2xl flex flex-col items-center shadow-inner">
                     <div className="flex items-center gap-2 mb-0.5">
                       <span className={`${m.color} opacity-60 scale-75`}>{m.icon}</span>
-                      <span className="text-[8px] font-mono text-slate-500 uppercase tracking-widest">{m.label}</span>
+                      <span className="text-[10px] font-mono text-white-600 uppercase tracking-widest">{m.label}</span>
                     </div>
                     <span className={`text-lg font-mono font-black ${m.color}`}>
                       {(m.val * 100).toFixed(1)}%
