@@ -143,6 +143,7 @@ const DecisionLogicView = ({ judgeCandidates }) => {
       <div className="sticky top-0 z-40 pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
         <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto min-h-20">
           <h1 className="text-3xl font-black italic tracking-tighter uppercase leading-none text-white flex items-center gap-4">
+            <Binary size={20} className="text-blue-400" />
             Decision Logic 
           </h1>
         </div>

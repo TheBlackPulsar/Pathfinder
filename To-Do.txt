@@ -10,15 +10,15 @@ Offene To-Dos:
 
 - Confidence Score / Uncertainty
 
-- Icons und Beschriftungen überprüfen
+- Beschriftungen überprüfen
 
-- (optinal/besser) Anpassung Linie im Maintab
+- (optinal/besser) Anpassung Linie im Main Tab
 
 - (optional) Unterschiedliche Mengen für Parts
 
-- (optional) compliance rules für jeden scout individuell / eventuell auch im frontend anpassbar
+- (optional) Compliance rules für jeden scout individuell / eventuell auch im frontend anpassbar
 
-- (optional) Weltkarte
+- Code aufräumen
 
 Abklären:
 
@@ -27,3 +27,14 @@ Abklären:
 - Position Scout Drop-Down okay?
 
 - Confusion Matrix Box Schriftfarbe
+
+Database/Notes:
+
+- Alternative Map
+url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+
+- Koordinaten Credits
+https://simplemaps.com/data/world-cities
+
+- Icons
+https://lucide.dev/icons/

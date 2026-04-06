@@ -88,6 +88,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
           
           <div className="flex items-center gap-8">
             <h2 className="text-3xl font-black tracking-tighter uppercase italic text-white flex items-center gap-4">
+              <Activity size={20} className="text-blue-400" />
               Model Insights
             </h2>
 
