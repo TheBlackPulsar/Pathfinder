@@ -1,7 +1,7 @@
 import React from 'react';
 import { 
   Binary, Activity, Package, RefreshCcw, Loader2, Zap, Save, Check, Cpu, 
-  Wrench
+  Wrench, Upload
 } from 'lucide-react';
 
 const SettingsView = ({ 
@@ -46,10 +46,10 @@ const SettingsView = ({
                 <div className="p-2 bg-blue-500/10 rounded-lg border border-blue-500/20">
                   <Binary size={20} className="text-blue-400" />
                 </div>
-                <h3 className="text-xl font-bold text-white tracking-tight">Datengenerierung</h3>
+                <h3 className="text-xl font-bold text-white tracking-tight">Data Generation</h3>
               </div>
               <p className="text-xs text-slate-500 font-mono uppercase tracking-widest leading-relaxed mb-8">
-                Generiert einen neuen synthetischen Pathfinder Datensatz und ersetzt den Alten.
+                Generates a new synthetic Pathfinder Dataset and replaces the old one.
               </p>
             </div>
             <button
@@ -58,7 +58,7 @@ const SettingsView = ({
               className={`relative flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-black transition-all duration-300 ${isGenerating ? 'bg-slate-800 text-slate-500' : 'bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 active:scale-95 group'}`}
             >
               {isGenerating ? <Loader2 className="animate-spin" size={18} /> : <RefreshCcw size={18} className="group-hover:rotate-180 transition-transform duration-700" />}
-              <span className="uppercase tracking-widest text-[10px]">{isGenerating ? 'Wird generiert...' : 'Datensatz generieren'}</span>
+              <span className="uppercase tracking-widest text-[10px]">{isGenerating ? 'Generating...' : 'Generate Dataset'}</span>
             </button>
           </div>
 
@@ -69,16 +69,16 @@ const SettingsView = ({
                 <div className="p-2 bg-blue-500/10 rounded-lg border border-blue-500/20">
                   <Zap size={20} className="text-blue-400" />
                 </div>
-                <h3 className="text-xl font-bold text-white tracking-tight">CSV Import</h3>
+                <h3 className="text-xl font-bold text-white tracking-tight">Import CSV</h3>
               </div>
               <p className="text-xs text-slate-500 font-mono uppercase tracking-widest leading-relaxed mb-8">
-                Überschreibt die lokale <code className="text-blue-500/70">.csv</code> mit einer eigenen Datei.
+                Overwrites the local .csv with an uploaded file.
               </p>
             </div>
             <label className={`relative flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-black transition-all duration-300 cursor-pointer ${isUploading ? 'bg-slate-800 text-slate-500' : 'bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 active:scale-95 group'}`}>
               <input type="file" className="hidden" accept=".csv" onChange={handleFileUpload} disabled={isUploading} />
-              {isUploading ? <Loader2 className="animate-spin" size={18} /> : <Activity size={18} />}
-              <span className="uppercase tracking-widest text-[10px]">{isUploading ? 'Kopiere Datei...' : 'CSV Datei auswählen'}</span>
+              {isUploading ? <Loader2 className="animate-spin" size={18} /> : <Upload size={18} />}
+              <span className="uppercase tracking-widest text-[10px]">{isUploading ? 'Uploadiing File...' : 'Upload CSV'}</span>
             </label>
           </div>
 
@@ -89,10 +89,10 @@ const SettingsView = ({
                 <div className="p-2 bg-blue-500/10 rounded-lg border border-blue-500/20">
                   <Cpu size={20} className="text-blue-400" />
                 </div>
-                <h3 className="text-xl font-bold text-white tracking-tight">KI Training</h3>
+                <h3 className="text-xl font-bold text-white tracking-tight">AI Training</h3>
               </div>
               <p className="text-xs text-slate-500 font-mono uppercase tracking-widest leading-relaxed mb-8">
-                Trainiert die RF-Modelle basierend auf den aktuell verfügbaren CSV-Daten neu.
+                Trains the RF-Models based on the current available CSV-Data.
               </p>
             </div>
             <button
@@ -100,8 +100,8 @@ const SettingsView = ({
               disabled={isTraining}
               className={`relative flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-black transition-all duration-300 overflow-hidden ${isTraining ? 'bg-slate-800 text-slate-500 cursor-wait' : 'bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 shadow-lg shadow-blue-900/20 active:scale-95 group'}`}
             >
-              {isTraining ? <Loader2 className="animate-spin" size={18} /> : <Activity size={18} className="group-hover:scale-110 transition-transform" />}
-              <span className="uppercase tracking-widest text-[10px]">{isTraining ? 'Training läuft...' : 'Modelle trainieren'}</span>
+              {isTraining ? <Loader2 className="animate-spin" size={18} /> : <Cpu size={18} className="group-hover:scale-110 transition-transform" />}
+              <span className="uppercase tracking-widest text-[10px]">{isTraining ? 'Training...' : 'Train Models'}</span>
             </button>
           </div>
 
@@ -112,10 +112,10 @@ const SettingsView = ({
                 <div className="p-2 bg-blue-500/10 rounded-lg border border-blue-500/20">
                   <Package size={20} className="text-blue-400" />
                 </div>
-                <h3 className="text-xl font-bold text-white tracking-tight">Standardmenge</h3>
+                <h3 className="text-xl font-bold text-white tracking-tight">Order Quantity</h3>
               </div>
               <p className="text-xs text-slate-500 font-mono uppercase tracking-widest leading-relaxed mb-4">
-                Globale <code className="text-blue-500/70">order_quantity</code> für Kosten.
+                Adjusts the globale order quantity.
               </p>
               <div className="relative mb-8">
                 <input 
@@ -133,7 +133,7 @@ const SettingsView = ({
               className={`relative flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-black transition-all duration-300 ${isSaving ? 'bg-slate-800 text-slate-500' : showSuccess ? 'bg-blue-500/20 text-blue-400 border border-blue-500/40' : 'bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 active:scale-95 group'}`}
             >
               {isSaving ? <Loader2 className="animate-spin" size={18} /> : showSuccess ? <Check size={18} /> : <Save size={18} />}
-              <span className="uppercase tracking-widest text-[10px]">{isSaving ? 'Speichere...' : showSuccess ? 'Gespeichert' : 'Übernehmen'}</span>
+              <span className="uppercase tracking-widest text-[10px]">{isSaving ? 'Saving...' : showSuccess ? 'Saved' : 'Save'}</span>
             </button>
           </div>
 

@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { 
-  Binary, Zap, RefreshCcw, AlertTriangle, ChevronRight, Target, Cpu
+  Binary, Zap, RefreshCcw, AlertTriangle, ChevronRight, Target, Network
 } from 'lucide-react';
 import { ReactFlow, Background, Handle, Position, ConnectionLineType } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 
+
 const API_BASE = "http://localhost:8000/api/v1";
 
-// --- CUSTOM NODES (Optimiert für Lesbarkeit vs. Platz) ---
+// --- CUSTOM NODES ---
 
 const RootNode = ({ data }) => (
   <div style={{ width: '280px', minHeight: '90px' }} className="flex flex-col justify-center px-6 bg-blue-600/20 border-2 border-blue-500/50 rounded-2xl shadow-[0_0_20px_rgba(59,130,246,0.15)] backdrop-blur-md">
@@ -49,6 +50,18 @@ const DecisionLogicView = ({ judgeCandidates }) => {
 
   const allCandidates = judgeCandidates ? Object.values(judgeCandidates).flat().slice(0, 25) : [];
 
+  // Whitelist Definition für Active Features
+  const FEATURE_WHITELIST = [
+    'part_id', 
+    'price', 
+    'reliability', 
+    'lead_time_days', 
+    'country_risk', 
+    'co2_per_unit', 
+    'discount_threshold', 
+    'discount_percent'
+  ];
+
   const parseLogicTree = (lines) => {
     if (!lines || lines.length === 0) return [];
     const root = [];
@@ -64,51 +77,76 @@ const DecisionLogicView = ({ judgeCandidates }) => {
     return root;
   };
 
-  const { flowNodes, flowEdges } = useMemo(() => {
-    const nodes = [];
-    const edges = [];
-    const tree = parseLogicTree(anchors?.logic_tree);
+const { flowNodes, flowEdges } = useMemo(() => {
+  const nodes = [];
+  const edges = [];
+  const treeData = parseLogicTree(anchors?.logic_tree);
 
-    // subtreeScope steuert die vertikale Spreizung
-    const traverse = (children, parentId = null, level = 0, yBase = 0, subtreeScope = 600) => {
-      const count = children.length;
-      children.forEach((node, index) => {
-        const currentPathId = `${parentId ? parentId : 'root'}-${level}-${index}`;
-        const isOutcome = node.text.includes('value:');
-        
-        // Dynamische Berechnung der Y-Position, um Überlappung zu vermeiden
-        const sectionSize = subtreeScope / Math.max(count, 1);
-        const yPos = yBase + (index * sectionSize) - (subtreeScope / 2) + (sectionSize / 2);
+  // Hilfsfunktion: Zählt, wie viele Endknoten (Outcomes) ein Ast hat
+  const countLeaves = (node) => {
+    if (node.children.length === 0) return 1;
+    return node.children.reduce((acc, child) => acc + countLeaves(child), 0);
+  };
 
-        nodes.push({
-          id: currentPathId,
-          type: level === 0 ? 'root' : (isOutcome ? 'outcome' : 'condition'),
-          position: { x: level * 380, y: yPos }, // X-Abstand auf 380px fixiert
-          data: { text: node.text.replace('value:', '').replace(/[[]]/g, '') },
-          draggable: false,
-          selectable: false,
-        });
+  const ROOT_ID = 'manual-root';
+  nodes.push({
+    id: ROOT_ID,
+    type: 'root',
+    position: { x: 0, y: 0 },
+    data: { text: '' },
+    draggable: false,
+    selectable: false,
+  });
 
-        if (parentId) {
-          edges.push({
-            id: `e-${parentId}-${currentPathId}`,
-            source: parentId,
-            target: currentPathId,
-            type: ConnectionLineType.SmoothStep,
-            animated: isOutcome,
-            style: { stroke: isOutcome ? '#10b981' : '#475569', strokeWidth: 2.5 },
-          });
-        }
-        if (node.children.length > 0) {
-          // Die subtreeScope wird pro Ebene verkleinert, um den Baum "zuzuspitzten"
-          traverse(node.children, currentPathId, level + 1, yPos, sectionSize * 1.2);
-        }
+  // Der NODE_SPACING Wert bestimmt den Mindestabstand zwischen zwei Endknoten
+  const NODE_SPACING = 120; 
+
+  const traverse = (children, parentId, level, yOffset, parentScope) => {
+    const totalLeavesInLevel = children.reduce((acc, child) => acc + countLeaves(child), 0);
+    
+    let currentY = yOffset - (totalLeavesInLevel * NODE_SPACING) / 2;
+
+    children.forEach((node, index) => {
+      const leavesCount = countLeaves(node);
+      const currentPathId = `${parentId}-${level}-${index}`;
+      const isOutcome = node.text.includes('value:');
+      
+      // Zentriere den Knoten innerhalb des Raums, den seine eigenen Blätter einnehmen
+      const nodeY = currentY + (leavesCount * NODE_SPACING) / 2;
+
+      nodes.push({
+        id: currentPathId,
+        type: isOutcome ? 'outcome' : 'condition',
+        position: { x: (level + 1) * 350, y: nodeY },
+        data: { text: node.text.replace('value:', '').replace(/[[]]/g, '') },
+        draggable: false,
+        selectable: false,
       });
-    };
 
-    traverse(tree, null, 0, 0, 800);
-    return { flowNodes: nodes, flowEdges: edges };
-  }, [anchors]);
+      edges.push({
+        id: `e-${parentId}-${currentPathId}`,
+        source: parentId,
+        target: currentPathId,
+        type: ConnectionLineType.SmoothStep,
+        animated: isOutcome,
+        style: { stroke: isOutcome ? '#10b981' : '#475569', strokeWidth: 2.5 },
+      });
+
+      if (node.children.length > 0) {
+        traverse(node.children, currentPathId, level + 1, nodeY, leavesCount * NODE_SPACING);
+      }
+
+      // Rücke den Startpunkt für das nächste Geschwisterkind vor
+      currentY += leavesCount * NODE_SPACING;
+    });
+  };
+
+  if (treeData.length > 0) {
+    traverse(treeData, ROOT_ID, 0, 0, 0);
+  }
+
+  return { flowNodes: nodes, flowEdges: edges };
+}, [anchors]);
 
   const fetchLogic = useCallback(async (inputData, targetLevel, partId = 1) => {
     setIsLoading(true);
@@ -139,7 +177,7 @@ const DecisionLogicView = ({ judgeCandidates }) => {
   return (
     <div className="animate-in fade-in slide-in-from-bottom-8 duration-1000">
       
-      {/* ORIGINAL HEADER (UNBERÜHRT) */}
+      {/* HEADER */}
       <div className="sticky top-0 z-40 pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
         <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto min-h-20">
           <h1 className="text-3xl font-black italic tracking-tighter uppercase leading-none text-white flex items-center gap-4">
@@ -163,7 +201,7 @@ const DecisionLogicView = ({ judgeCandidates }) => {
                 <button key={i} onClick={() => { setSelectedIdx(i); fetchLogic(c, 'scout', c.part_id || 1); }}
                   className={`w-full p-3.5 rounded-xl border text-left transition-all flex justify-between items-center group
                     ${selectedIdx === i ? 'bg-blue-600/20 border-blue-500/50 shadow-inner' : 'bg-slate-950/20 border-white/5 hover:border-white/10'}`}>
-                  <div className={`text-[10px] font-mono font-bold truncate ${selectedIdx === i ? 'text-blue-400' : 'text-slate-300'}`}>
+                  <div className={`text-[12px] font-mono font-bold truncate ${selectedIdx === i ? 'text-blue-400' : 'text-slate-300'}`}>
                     {c.supplier_name}
                   </div>
                   <ChevronRight size={12} className={selectedIdx === i ? 'text-blue-400' : 'text-slate-800'} />
@@ -182,17 +220,24 @@ const DecisionLogicView = ({ judgeCandidates }) => {
             </div>
           ) : (
             <>
-              {/* FEATURE & ANCHOR TILES (UNBERÜHRT) */}
+              {/* FEATURE & ANCHOR TILES */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 <div className="bg-slate-900/40 border border-white/5 p-8 rounded-[2.5rem] backdrop-blur-xl shadow-xl">
-                  <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-6 flex items-center gap-2"><Target size={14} className="text-blue-500" /> Active Features</h3>
+                  <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-6 flex items-center gap-2"><Target size={14} className="text-blue-500" /> Input Features</h3>
                   <div className="grid grid-cols-2 gap-x-6 gap-y-3">
-                    {sample && Object.entries(sample).map(([k, v]) => (
-                      <div key={k} className="flex flex-col border-b border-white/5 pb-2">
-                        <span className="text-[8px] uppercase font-bold tracking-tighter text-slate-600">{k.replace(/_/g, ' ')}</span>
-                        <span className="text-xs font-mono text-slate-200">{typeof v === 'number' ? v.toFixed(3) : v}</span>
-                      </div>
-                    ))}
+                    {sample && Object.entries(sample)
+                      .filter(([k]) => FEATURE_WHITELIST.includes(k)) // Whitelist-Filterung
+                      .map(([k, v]) => {
+                        const isPartId = k === 'part_id';
+                        return (
+                          <div key={k} className="flex flex-col border-b border-white/5 pb-2">
+                            <span className="text-[10px] uppercase font-bold tracking-tighter text-slate-600">{k.replace(/_/g, ' ')}</span>
+                            <span className={`text-xs font-mono ${isPartId ? 'text-white-400 font-bold' : 'text-slate-200'}`}>
+                              {typeof v === 'number' ? v.toFixed(3) : v}
+                            </span>
+                          </div>
+                        );
+                      })}
                   </div>
                 </div>
                 <div className="bg-slate-900/40 border border-white/5 p-8 rounded-[2.5rem] backdrop-blur-xl shadow-xl flex flex-col justify-center">
@@ -205,10 +250,10 @@ const DecisionLogicView = ({ judgeCandidates }) => {
                 </div>
               </div>
 
-              {/* IMPACT SCORE (UNBERÜHRT) */}
+              {/* IMPACT SCORE */}
               <div className="bg-slate-900/40 border border-white/5 p-10 rounded-[3rem] backdrop-blur-xl relative overflow-hidden shadow-2xl">
                 <div className="flex justify-between items-start mb-12">
-                  <h3 className="text-xs font-bold text-slate-400 flex items-center gap-3 uppercase tracking-widest"><Binary size={18} className="text-emerald-500" /> Impact Score (SHAP)</h3>
+                  <h3 className="text-xs font-bold text-slate-400 flex items-center gap-3 uppercase tracking-widest"><Binary size={18} className="text-emerald-500" /> SHAP Waterfall Plot</h3>
                   <div className="text-right font-mono"><span className="text-[8px] text-slate-500 uppercase block tracking-widest">Model Base</span><span className="text-xl text-white font-black italic">{shap?.base_value.toFixed(4)}</span></div>
                 </div>
                 <div className="space-y-4 relative py-4">
@@ -231,11 +276,11 @@ const DecisionLogicView = ({ judgeCandidates }) => {
                 </div>
               </div>
 
-              {/* TREE SECTION: GEFIXTER VIEWPORT & DYNAMISCHES LAYOUT */}
+              {/* TREE SECTION */}
               <div className="bg-slate-900/60 border border-white/10 rounded-[3rem] shadow-2xl overflow-hidden relative min-h-150">
                 <div className="absolute top-8 left-10 z-10 flex items-center gap-3">
-                   <Cpu size={20} className="text-blue-400" />
-                   <span className="text-[10px] font-black uppercase text-slate-400 tracking-widest leading-none">Neural Inference Topology</span>
+                   <Network size={20} className="text-blue-400" />
+                   <span className="text-[10px] font-black uppercase text-slate-400 tracking-widest leading-none">Decision Tree</span>
                 </div>
                 
                 <div className="h-150 w-full">
@@ -243,20 +288,15 @@ const DecisionLogicView = ({ judgeCandidates }) => {
                     nodes={flowNodes}
                     edges={flowEdges}
                     nodeTypes={nodeTypes}
-                    
-                    // --- THE FIX ---
                     fitView
                     fitViewOptions={{ 
-                      padding: 0.25, // Erhöhtes Padding, damit der Baum niemals am Rand klebt
+                      padding: 0.25,
                       includeHiddenNodes: false
                     }}
-                    
-                    // Lock interactions for non-experts
                     nodesDraggable={false}
                     panOnDrag={false}
                     zoomOnScroll={false}
                     zoomOnPinch={false}
-                    
                     colorMode="dark"
                     proOptions={{ hideAttribution: true }}
                   >
