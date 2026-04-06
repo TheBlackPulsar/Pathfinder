@@ -1,7 +1,7 @@
 import pandas as pd
 import numpy as np
 import random
-
+import os
 
 def generate_company_name():
     regions = [
@@ -37,14 +37,12 @@ def generate_company_name():
     ]
 
     prefix, core, suffix = random.choice(regions)
-
     structure = random.choice(["simple", "founder"])
 
     if structure == "simple":
         return f"{random.choice(prefix)} {random.choice(core)} {random.choice(suffix)}"
     else:
         return f"{random.choice(prefix)} & {random.choice(prefix)} {random.choice(core)} {random.choice(suffix)}"
-
 
 def run_data_generation(n_parts=5, suppliers_per_part=1000):
     data = []
@@ -57,6 +55,7 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
         'co2': -0.1
     }
 
+    # 1. Daten generieren
     for p_id in range(1, n_parts + 1):
         for _ in range(suppliers_per_part):
             price = np.random.uniform(50, 1000)
@@ -65,16 +64,13 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
             c_risk = np.random.choice([0.05, 0.15, 0.4, 0.9], p=[0.3, 0.3, 0.3, 0.1])
             co2 = np.random.uniform(2, 50)
             
-            # Wir korrelieren den Rabatt leicht mit dem Risiko und der Zuverlässigkeit
             base_discount = 0.05 + (c_risk * 0.1) 
-            # Wer sehr zuverlässig ist, gibt weniger Rabatt (Premium-Aufschlag)
             reliability_penalty = (reliability - 0.65) * 0.1 
             
             discount_percent = np.clip(base_discount - reliability_penalty + np.random.uniform(-0.02, 0.05), 0.02, 0.15)
-            # Schwelle: Wann greift der Rabatt? (Zwischen 500 und 5000 Stück)
             discount_threshold = random.choice([500, 1000, 1500, 2500, 5000])
             
-            # --- Scoring ---
+            # Scoring
             norm_score = (reliability * weights['reliability']) + \
                          ((1 - (price/1000)) * abs(weights['price'])) + \
                          ((1 - (c_risk)) * abs(weights['country_risk'])) + \
@@ -98,6 +94,30 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
             })
     
     df = pd.DataFrame(data)
-    df.to_csv("supply_chain_data.csv", index=False)
 
-    return f"{len(df)} Zeilen mit individuellen Rabatt-Profilen generiert."
+    # 2. Dynamisches Hinzufügen der Koordinaten aus der worldcities.csv
+    cities_path = r"E:\Pathlight\backend\worldcities\worldcities.csv"
+    
+    if os.path.exists(cities_path):
+        # Nur benötigte Spalten laden, um Speicher zu sparen
+        cities_df = pd.read_csv(cities_path, usecols=['lat', 'lng'])
+        
+        # Zufällige Stichprobe ziehen (so groß wie unser aktuelles df)
+        # replace=True erlaubt mehrfaches Ziehen, falls worldcities weniger Zeilen hat als generiert werden
+        coords_sample = cities_df.sample(n=len(df), replace=True).reset_index(drop=True)
+        
+        df['lat'] = coords_sample['lat']
+        df['lng'] = coords_sample['lng']
+    else:
+        print(f"Warnung: {cities_path} nicht gefunden. CSV wird ohne Koordinaten gespeichert.")
+
+    # 3. Speichern der CSV
+    output_path = r"E:\Pathlight\backend\supply_chain_data.csv"
+    df.to_csv(output_path, index=False)
+
+    return f"{len(df)} Zeilen generiert und unter {output_path} gespeichert."
+
+# Ausführung
+if __name__ == "__main__":
+    result = run_data_generation(n_parts=5, suppliers_per_part=1000)
+    print(result)

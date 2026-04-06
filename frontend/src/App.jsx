@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   RefreshCcw, ShieldCheck, ChevronDown, LayoutDashboard, 
-  Settings, Activity, Binary
+  Settings, Activity, Binary, MapPin, Route
 } from 'lucide-react';
 
 // IMPORT DER EXTERNEN KOMPONENTEN
 import ModelInsightsView from './components/ModelInsightsView';
 import DecisionLogicView from './components/DecisionLogicView';
-import SettingsView from './components/SettingsView'; // Neu importiert
+import SettingsView from './components/SettingsView';
+import LocalizationView from './components/LocalizationView';
 
 const API_BASE = "http://localhost:8000/api/v1";
 
@@ -52,6 +53,7 @@ const App = () => {
   // --- Navigation Configuration ---
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} />, minLevel: 'user' },
+    { id: 'localization', label: 'Localization', icon: <MapPin size={20} />, minLevel: 'user' },
     { id: 'analytics', label: 'Model Insights', icon: <Activity size={20} />, minLevel: 'expert' },
     { id: 'logic', label: 'Decision Logic', icon: <Binary size={20} />, minLevel: 'expert' },
     { id: 'settings', label: 'Settings', icon: <Settings size={20} />, minLevel: 'user' },
@@ -242,6 +244,7 @@ const App = () => {
         <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto min-h-20">
           <div className="space-y-1">
             <h1 className="text-3xl font-black italic tracking-tighter uppercase leading-none text-white flex items-center gap-4">
+              <Route size={20} className="text-blue-400" />
               Pathfinder 
               {isExpertMode && (
                 <span className="text-blue-500 text-[9px] font-mono bg-blue-500/10 px-2 py-1 rounded border border-blue-500/20 tracking-widest uppercase not-italic">
@@ -400,6 +403,7 @@ const App = () => {
       <main className={`grow transition-all duration-300 relative ${isSidebarExpanded ? 'ml-64' : 'ml-20'}`}>
         <div className="p-12 max-w-400 mx-auto">
           {activeTab === 'dashboard' && renderDashboardView()}
+          {activeTab === 'localization' && (<LocalizationView companies={Object.values(data).flat()} />)}
           {activeTab === 'analytics' && (<ModelInsightsView availablePartIds={Object.keys(data).map(Number).sort((a, b) => a - b)} />)}
           {activeTab === 'logic' && <DecisionLogicView judgeCandidates={data} />}
           

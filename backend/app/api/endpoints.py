@@ -145,6 +145,13 @@ def confusion_route(model_type: str = "scout", part_id: int = 1):
         "matrix": matrix
     }
 
+@router.get("/settings", response_model=Settings)
+def get_settings():
+    if not os.path.exists(SETTINGS_FILE):
+        return {"default_order_quantity": 1000}
+    with open(SETTINGS_FILE, "r") as f:
+        return json.load(f)
+
 @router.get("/sample_data")
 def sample_data_route(model_type: str = "scout"):
     try:
@@ -175,10 +182,3 @@ def sample_data_route(model_type: str = "scout"):
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-    
-@router.get("/settings", response_model=Settings)
-def get_settings():
-    if not os.path.exists(SETTINGS_FILE):
-        return {"default_order_quantity": 1000}
-    with open(SETTINGS_FILE, "r") as f:
-        return json.load(f)
