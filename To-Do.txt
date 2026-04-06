@@ -4,13 +4,7 @@ https://uni-kl-de.zoom-x.de/j/61307444370?pwd=KuupqrNIQ8erKGYG5EBUrVHoRfvQCj.1
 
 Offene To-Dos:
 
-- 1 Scout pro Material (Rabattlogik für neue Parameter überprüfen)
-
-- Zusammensetzung Stability überprüfen
-
 - Confidence Score / Uncertainty
-
-- Beschriftungen überprüfen
 
 - (optinal/besser) Anpassung Linie im Main Tab
 
@@ -35,6 +29,12 @@ url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
 
 - Koordinaten Credits
 https://simplemaps.com/data/world-cities
+
+- Namesnverzeichnis Credits
+https://www.leireg.de/de/
+
+- Global Peace Index 2023 Credits
+https://www.visionofhumanity.org/
 
 - Icons
 https://lucide.dev/icons/
