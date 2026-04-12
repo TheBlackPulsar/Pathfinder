@@ -11,6 +11,7 @@ from sklearn.model_selection import train_test_split, cross_val_score
 from sklearn.tree import DecisionTreeRegressor, export_text
 import re
 import json
+from alibi.explainers import AnchorTabular
 
 # Warnungen für Feature-Names ignorieren
 warnings.filterwarnings("ignore", category=UserWarning, module="sklearn")
@@ -21,8 +22,8 @@ class SupplyChainAI:
         self.judge_path = f"{self.model_dir}/judge_model.pkl"
         self.settings_path = "app/core/settings.json"
         
-        self.scout_features = ['price', 'reliability', 'lead_time_days', 'country_risk', 'co2_per_unit', 'discount_threshold', 'discount_percent']
-        self.judge_features = ['tech_diversity', 'norm_mismatch', 'max_country_risk', 'avg_reliability', 'total_cost_norm']
+        self.scout_features = ['price', 'reliability', 'lead_time_days', 'country_risk', 'co2_per_unit', 'discount_threshold', 'discount_percent', 'tech_stack_score']
+        self.judge_features = ['tech_diversity', 'norm_mismatch', 'max_country_risk', 'avg_reliability', 'total_cost_norm', 'geo_dispersion', 'avg_co2_impact', 'avg_tech_level']
         
         if not os.path.exists(self.model_dir):
             os.makedirs(self.model_dir)
@@ -69,6 +70,8 @@ class SupplyChainAI:
     def train(self, csv_path):
         print("\n--- Starte KI-Training Pipeline (Per Part-ID) ---")
         df_main = pd.read_csv(csv_path)
+
+        df_main = self._prepare_scout_features(df_main)
         
         # Alle einzigartigen Bauteil-IDs finden
         unique_parts = df_main['part_id'].unique()
@@ -85,7 +88,7 @@ class SupplyChainAI:
             
             # Label-Funktion (unverändert)
             def calculate_balanced_label(row):
-                if row['country_risk'] > 0.7: return 0
+                if row['country_risk'] > 0.7 or row.get('tech_stack_score', 1) <0.3: return 0
                 risk_score = (1 - row['country_risk']) * 0.45
                 price_score = (1 - (row['price'] / 1000)) * 0.25
                 discount_bonus = (row.get('discount_percent', 0) * 0.2) + \
@@ -97,7 +100,7 @@ class SupplyChainAI:
 
             # Synthetische Daten für Scout generieren
             balanced_data = []
-            for _ in range(2000):
+            for _ in range(200000):
                 res = {
                     'part_id': p_id,
                     'price': np.random.uniform(200, 900),
@@ -135,7 +138,7 @@ class SupplyChainAI:
 
         # --- Judge Training ---
         print("\nSchritt 2/2: Globales Judge Training...")
-        expert_df = self._generate_expert_dataset(df_main, iterations=3000) 
+        expert_df = self._generate_expert_dataset(df_main, iterations=300000) 
         X_j = expert_df[self.judge_features]
         y_j = expert_df['target']
 
@@ -155,6 +158,30 @@ class SupplyChainAI:
         joblib.dump(metrics_to_save, f"{self.model_dir}/metrics.pkl")
         
         return f"{len(unique_parts)} Scout-Modelle & Judge erfolgreich trainiert."
+
+    def _prepare_scout_features(self, df):
+        """Konvertiert tech_stack Strings in numerische Scores basierend auf dem Generator"""
+        df_ready = df.copy()
+        
+        # Mapping basierend auf deinen Generator-Optionen
+        # Wir geben Modern_Cloud den höchsten Score, Legacy_Excel den niedrigsten
+        stack_mapping = {
+            "Modern_Cloud": 1.0,
+            "SAP": 0.8,
+            "Oracle": 0.6,
+            "Legacy_Excel": 0.2
+        }
+        
+        # Falls die Spalte 'tech_stack_score' noch fehlt, erstellen wir sie
+        if 'tech_stack_score' not in df_ready.columns:
+            if 'tech_stack' in df_ready.columns:
+                # Umwandlung der Strings in Floats, Standardwert 0.5 falls unbekannt
+                df_ready['tech_stack_score'] = df_ready['tech_stack'].map(stack_mapping).fillna(0.5)
+            else:
+                # Sicherheitsnetz: Falls gar kein tech_stack da ist
+                df_ready['tech_stack_score'] = 0.5
+                
+        return df_ready
 
     def _generate_expert_dataset(self, df_full, iterations):
         """Erzeugt Ground Truth für den Judge: Wann ist eine Kette stabil UND günstig?"""
@@ -181,10 +208,12 @@ class SupplyChainAI:
 
             # 4. EXPERTEN-LOGIK FÜR DAS LABEL (Inklusive Kosten!)
             # Ein hohes Score-Ergebnis bedeutet hier "Instabil/Teuer" (target=1)
-            score = (f['max_country_risk'] * 0.4) + \
-                    (f['total_cost_norm'] * 0.3) + \
-                    (0.2 if f['norm_mismatch'] > 0 else 0) + \
-                    ((1 - f['avg_reliability']) * 0.1)
+            score = (f['max_country_risk'] * 0.25) + \
+                    (f['total_cost_norm'] * 0.25) + \
+                    ((1 - f['avg_reliability']) * 0.55) + \
+                    ((1 - f['tech_diversity']) * 0.08) + \
+                    ((1 - f['avg_tech_level']) * 0.1) + \
+                    (0.20 if f['norm_mismatch'] > 0 else 0)
             
             target = 1 if score > 0.55 else 0
             expert_data.append({**f, 'target': target})
@@ -223,22 +252,45 @@ class SupplyChainAI:
         if order_quantity is None:
             order_quantity = self._get_default_quantity()
 
+        # Tech-Stacks in Scores umwandeln für den Durchschnitt
+        df_tech = self._prepare_scout_features(df)
+        avg_tech = float(df_tech['tech_stack_score'].mean())
+
+        # 2. NEU: Technische Resilienz / Diversitäts-Check
+        unique_stacks = df['tech_stack'].nunique()
+        
+        # Logik: 
+        # 1-2 Stacks = Stabil & Effizient (Score 1.0)
+        # 3 Stacks = Akzeptabel (Score 0.7)
+        # >3 Stacks = Technisches Chaos/Inkompatibilität (Score 0.3)
+        if unique_stacks <= 2:
+            tech_resilience = 1.0
+        elif unique_stacks == 3:
+            tech_resilience = 0.7
+        else:
+            tech_resilience = 0.3
+
         # Effektive Kosten inkl. Rabatte berechnen
         effective_cost = self._calculate_effective_costs(df, order_quantity)
         
         # Berechne die Anzahl der Teile im Portfolio (meist 5)
         n_parts = len(df) if len(df) > 0 else 1
 
+        # Geografische Resilienz
+        geo_resilience = float(np.std(df['lat']) + np.std(df['lng'])) if n_parts > 1 else 0.0
+
+        # Durchschnittliches CO2-Profil der Kette
+        avg_co2 = float(df['co2_per_unit'].mean())
+
         return {
-            "tech_diversity": float(df['tech_stack'].nunique()),
+            "tech_diversity": tech_resilience,
+            "avg_tech_level": avg_tech,
             "norm_mismatch": float(1.0 if df['norm_system'].nunique() > 1 else 0.0),
             "max_country_risk": float(df['country_risk'].max()),
             "avg_reliability": float(df['reliability'].mean()),
-            
-            # VERBESSERTE NORMALISIERUNG:
-            # Wir teilen durch (Anzahl Teile * Menge * Max-Preis 1000)
-            # So bleibt der Wert sauber zwischen 0.0 und 1.0, egal wie groß die Menge ist.
-            "total_cost_norm": float(effective_cost / (n_parts * order_quantity * 1000))
+            "total_cost_norm": float(effective_cost / (n_parts * order_quantity * 1000)),
+            "geo_dispersion": geo_resilience,
+            "avg_co2_impact": avg_co2
         }
 
     # --- 3. CORE LOGIC (Scout, Judge, Optimize) ---
@@ -253,14 +305,20 @@ class SupplyChainAI:
         if row['reliability'] < 0.4:
             score_modifier = 0.0
             reasons.append("Zuverlässigkeit ungenügend (< 0.4)")
+
+        if row.get('tech_stack_score', 1) < 0.3:
+            score_modifier *= 0.5
+            reasons.append("Technischer Tech-Stack Score zu niedrig (< 0.3)")
             
         return score_modifier, reasons
 
     def predict_scout(self, df_instance):
         final_scores = []
         all_reasons = []
+
+        df_prepared = self._prepare_scout_features(df_instance)
         
-        for idx, row in df_instance.iterrows():
+        for idx, row in df_prepared.iterrows():
             # 1. Die richtige Part-ID für diese Zeile finden
             p_id = int(row.get('part_id', 1)) 
             
@@ -306,31 +364,44 @@ class SupplyChainAI:
         return top_proposals.to_dict(orient='records')
 
     def evaluate(self, suppliers_list, order_quantity=None):
-        """Führt die finale Portfolio-Bewertung durch (Kosten & KI-Judge)"""
+        """Führt die finale Bewertung durch - mit erhöhter Sensitivität für Feature-Änderungen"""
         
-        # 1. Menge synchronisieren (Prio: Argument > Settings > 1000)
         if order_quantity is None:
             order_quantity = self._get_default_quantity()
             
         df = pd.DataFrame(suppliers_list)
-        
-        # 2. Features berechnen (nutzt jetzt die korrekte Menge)
         feats = self._calculate_judge_features(df, order_quantity)
         
-        # 3. KI-Judge Score (Risiko/Stabilität)
+        # 1. KI-Basis-Score
         if self.judge_model:
-            # Wir brauchen nur die Features, die das Modell auch kennt (judge_features)
             feat_df = pd.DataFrame([feats])[self.judge_features]
-            risk_score = self.judge_model.predict_proba(feat_df)[0][1]
+            # predict_proba gibt oft sehr statische Werte (z.B. 0.01 oder 0.99)
+            base_risk = self.judge_model.predict_proba(feat_df)[0][1]
         else:
-            risk_score = 0.5 # Neutraler Fallback, falls Modell noch nicht trainiert
-            
-        # 4. Finanzielle Kalkulation (Rabatte berücksichtigen)
+            base_risk = 0.5
+
+        # 2. Direkte Feature-Sensitivität (Die "Reaktions-Schicht")
+        # Wir berechnen einen rein mathematischen Risiko-Wert aus den Features.
+        # Das stellt sicher, dass jede Änderung (z.B. 23% -> 9%) sofort einen Ausschlag gibt.
+        
+        direct_impact = (
+            (feats.get('max_country_risk', 0) * 0.40) +        # Hoher Impact für Country Risk
+            ((1 - feats.get('avg_reliability', 1)) * 0.30) +  # Zuverlässigkeit
+            (feats.get('total_cost_norm', 0) * 0.20) +         # Kosten-Risiko
+            ((1 - feats.get('tech_diversity', 1)) * 0.10)     # Tech-Einheitlichkeit
+        )
+
+        # 3. Hybrid-Score: Wir mischen KI-Intelligenz mit direkter Daten-Reaktion
+        # Mischverhältnis: 60% KI (für die Tiefe), 40% Linear (für die Klick-Reaktion)
+        risk_score = (base_risk * 0.6) + (direct_impact * 0.4)
+        
+        # Sicherstellen, dass wir im Bereich [0, 1] bleiben
+        final_risk_score = max(0, min(1.0, risk_score))
+
+        # Rest der Kalkulation
         total_effective_cost = self._calculate_effective_costs(df, order_quantity)
         raw_price_sum = (df['price'] * order_quantity).sum()
         savings = raw_price_sum - total_effective_cost
-        
-        # 5. CO2 & Logistik (Skaliert mit Menge)
         total_co2 = df['co2_per_unit'].sum() * order_quantity
         
         return {
@@ -342,12 +413,12 @@ class SupplyChainAI:
                 "max_lead_time": int(df['lead_time_days'].max())
             },
             "judge": {
-                "risk_score": round(float(risk_score), 3),
-                "status": "Critical" if risk_score > 0.7 else ("Warning" if risk_score > 0.4 else "Stable")
+                "risk_score": round(float(final_risk_score), 3),
+                "status": "Critical" if final_risk_score > 0.65 else ("Warning" if final_risk_score > 0.3 else "Stable")
             },
             "features": feats,
             "meta": {
-                "applied_quantity": order_quantity # Hilfreich für das Frontend-Debugging
+                "applied_quantity": order_quantity
             }
         }
 
@@ -476,72 +547,77 @@ class SupplyChainAI:
             "prediction_value": float(base_val + sum(actual_values)) # Der finale Score (zur Kontrolle)
         }
     
+    def _get_background_data(self):
+        df = pd.read_csv("supply_chain_data.csv") 
+        df = self._prepare_scout_features(df)
+        return df
+
+
     def get_anchor_explanation(self, input_df, model_type="scout", part_id=1):
-        """Erstellt einen lokalen Entscheidungsbaum (Surrogate), um Risiko-Szenarien zu finden"""
         
-        # 1. Modell und Features wählen
+        # Selecting model and features
         if model_type == "scout":
-            model = self.scout_models.get(int(part_id))
+            model_obj = self.scout_models.get(int(part_id))
             features = self.scout_features
         else:
-            model = self.judge_model
+            model_obj = self.judge_model
             features = self.judge_features
-        
-        if model is None: return {"error": f"Modell {model_type} (ID {part_id}) nicht geladen"}
 
-        # 2. Künstliche Daten für den Stresstest (Perturbation)
-        instance = input_df[features].values.astype(float)
-        # Wir erzeugen 1000 leicht abweichende Varianten dieses Lieferanten
-        noise = np.random.normal(0, 0.15, (1000, len(features))) * instance
-        perturbed_data = np.clip(instance + noise, 0, None)
+        # alibi predict functiion
+        def predict_fn(x):
+            df_temp = pd.DataFrame(x, columns=features)
+            if model_type == "scout":
+                df_temp['part_id'] = int(part_id)
+                preds, _ = self.predict_scout(df_temp)
+                return (preds > 0.90).astype(int)
+            else:
+                return model_obj.predict(df_temp)
+
+        # alibi anchor explainer
+        explainer = AnchorTabular(predict_fn, features)
         
-        perturbed_df = pd.DataFrame(perturbed_data, columns=features)
+        # background sample
+        bg_data = self._get_background_data()
         
-        # WICHTIG: Für den Scout-Aufruf muss die part_id im DF stehen!
-        if model_type == "scout":
-            perturbed_df['part_id'] = int(part_id)
-            predictions, _ = self.predict_scout(perturbed_df)
+        if bg_data is not None:
+            explainer.fit(bg_data[features].values)
         else:
-            predictions = model.predict_proba(perturbed_df)[:, 1] if hasattr(model, "predict_proba") else model.predict(perturbed_df)
+            noise = np.random.normal(0, 0.1, (500, len(features)))
+            synthetic_bg = input_df[features].values + noise
+            explainer.fit(synthetic_bg) 
 
-        # 3. Den "Stellvertreter-Baum" (Surrogate Model) trainieren
-        # Dieser Baum erklärt die KI-Logik in einfachen Regeln (max_depth=3)
-        surrogate_tree = DecisionTreeRegressor(max_depth=3)
-        surrogate_tree.fit(perturbed_data, predictions)
+        # generate explanation
+        instance = input_df[features].values[0].reshape(1, -1)
+        explanation = explainer.explain(instance, threshold=0.95)
         
-        # 4. Regeln extrahieren
-        tree_rules = export_text(surrogate_tree, feature_names=list(features))
-        rules_list = [line.strip() for line in tree_rules.split('\n') if len(line.strip()) > 0]
+        # mapping for frontend
+        
+        prec_val = float(explanation.precision)
+        
+        anchors = explanation.anchor
+        logic_tree = [f"Anchor Rule (Precision: {prec_val:.2f}):"]
+        logic_tree.extend([f"IF {rule}" for rule in anchors])
 
-        # 5. Risiko-Szenarien identifizieren
+        # critical_thresholds
         critical_thresholds = []
-        for i, line in enumerate(rules_list):
-            if "value:" in line:
-                # Suche nach dem Score-Wert am Ende eines Zweiges
-                val_match = re.search(r"\[([0-9.]+)\]", line)
-                if val_match:
-                    val = float(val_match.group(1))
-                    # Wenn die Regel zu einem Score unter 90% führt, ist es eine "Gefahrenzone"
-                    if val < 0.90: 
-                        condition = rules_list[i-1].replace("|", "").replace("-", "").strip()
-                        critical_thresholds.append(
-                            f"Sensitivität: Wenn {condition}, sinkt die Bewertung auf {val*100:.1f}%"
-                        )
-
-        # 6. Aktuellen Status ermitteln
+        if prec_val < 0.90:
+            critical_thresholds.append(
+                f"Current prediction is unstable. Precision {prec_val*100:.1f}%"
+            )
+        
         if model_type == "scout":
-            # Wir stellen sicher, dass auch hier die part_id dabei ist
             temp_df = input_df[features].copy()
             temp_df['part_id'] = int(part_id)
             current_prob, _ = self.predict_scout(temp_df)
-            current_prob = current_prob[0]
+            current_prob = float(current_prob[0])
         else:
-            current_prob = model.predict_proba(input_df[features])[0][1] if hasattr(model, "predict_proba") else model.predict(input_df[features])[0]
+            raw_prob = model_obj.predict_proba(input_df[features])[0][1] if hasattr(model_obj, "predict_proba") else model_obj.predict(input_df[features])[0]
+            current_prob = float(raw_prob)
 
         return {
-            "logic_tree": rules_list,
-            "critical_thresholds": list(set(critical_thresholds)),
-            "confidence_score": round(float(current_prob), 4),
-            "is_robust": len(critical_thresholds) == 0,
-            "part_id": part_id
+            "logic_tree": logic_tree,
+            "critical_thresholds": critical_thresholds,
+            "confidence_score": round(current_prob, 4),
+            "is_robust": bool(prec_val > 0.90), # bool() für JSON-Kompatibilität
+            "part_id": int(part_id)
         }

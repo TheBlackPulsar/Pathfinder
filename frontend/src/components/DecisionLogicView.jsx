@@ -240,14 +240,6 @@ const { flowNodes, flowEdges } = useMemo(() => {
                       })}
                   </div>
                 </div>
-                <div className="bg-slate-900/40 border border-white/5 p-8 rounded-[2.5rem] backdrop-blur-xl shadow-xl flex flex-col justify-center">
-                  <h3 className="text-[10px] font-black text-amber-500 uppercase tracking-widest mb-6 flex items-center gap-2 justify-center"><AlertTriangle size={14} /> Logic Anchors</h3>
-                  <div className="space-y-3 text-center">
-                    {anchors?.critical_thresholds.slice(0, 3).map((text, i) => (
-                      <div key={i} className="p-3 bg-amber-500/5 rounded-xl border border-amber-500/10 text-[10px] text-slate-400 italic">{text}</div>
-                    ))}
-                  </div>
-                </div>
               </div>
 
               {/* IMPACT SCORE */}

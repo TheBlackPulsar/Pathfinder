@@ -82,6 +82,8 @@ def anchor_route(data: dict, model_type: str = "scout", part_id: int = 1): # par
 def get_stable_top_5(p_id, df, ai_model):
     part_df = df[df['part_id'] == p_id].copy()
     if part_df.empty: return []
+
+    part_df = ai._prepare_scout_features(part_df)
     
     # NEU: Den spezifischen Scout für diese ID holen
     model = ai_model.scout_models.get(int(p_id))
@@ -161,12 +163,15 @@ def sample_data_route(model_type: str = "scout"):
         df_all = pd.read_csv(DATA_FILE)
 
         if model_type == "scout":
-            # Wir nehmen ein Sample der Features UND die part_id
-            # Das ist wichtig, damit das Frontend weiß, zu welcher ID das Sample gehört
-            sample_row = df_all[list(ai.scout_features) + ['part_id']].sample(1).iloc[0]
+            # --- WICHTIG: Erst transformieren, dann Spalten wählen ---
+            df_prepared = ai._prepare_scout_features(df_all)
+            
+            # Jetzt existiert 'tech_stack_score' im DataFrame
+            sample_row = df_prepared[list(ai.scout_features) + ['part_id']].sample(1).iloc[0]
             return sample_row.to_dict()
 
         elif model_type == "judge":
+            # Beim Judge ist es ähnlich: Wir brauchen eine Kette
             all_part_ids = df_all['part_id'].unique()
             random_chain = []
             for p_id in all_part_ids:
@@ -176,8 +181,8 @@ def sample_data_route(model_type: str = "scout"):
             
             chain_df = pd.DataFrame(random_chain)
             
-            # Jetzt lassen wir die Engine die Features für diese Kette berechnen
-            # Das gibt uns exakt das Format, das der Judge für SHAP braucht
+            # _calculate_judge_features ruft intern bereits _prepare_scout_features auf,
+            # daher sollte das hier (wie du es hattest) funktionieren.
             return ai._calculate_judge_features(chain_df)
 
     except Exception as e:
