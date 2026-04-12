@@ -255,10 +255,19 @@ const App = () => {
           </div>
 
           <div className="flex gap-8 items-center">
+            {/* COST SECTION */}
             <div className="text-right px-6 border-r border-white/5">
-              <span className="text-[8px] font-bold text-slate-600 uppercase block mb-1 tracking-widest">Cost: User / AI</span>
+              <span className="text-[8px] font-bold text-slate-600 uppercase block mb-1 tracking-widest">
+                Cost: User / AI
+              </span>
               <div className="flex items-baseline gap-2">
-                <span className={`text-2xl font-mono ${evaluation?.calculator?.total_cost > aiEvaluation?.calculator?.total_cost ? 'text-amber-500' : 'text-emerald-400'}`}>
+                <span className={`text-2xl font-mono ${
+                  evaluation?.calculator?.total_cost < aiEvaluation?.calculator?.total_cost 
+                    ? 'text-emerald-400' // Günstiger -> Grün
+                    : evaluation?.calculator?.total_cost > aiEvaluation?.calculator?.total_cost 
+                      ? 'text-amber-500' // Teurer -> Amber
+                      : 'text-slate-600'  // Gleich -> Neutral
+                }`}>
                   {evaluation?.calculator?.total_cost?.toLocaleString()}€
                 </span>
                 <span className="text-lg text-slate-800">/</span>
@@ -268,10 +277,19 @@ const App = () => {
               </div>
             </div>
 
+            {/* STABILITY SECTION */}
             <div className="text-right">
-              <span className="text-[8px] font-bold text-slate-600 uppercase block mb-1 tracking-widest">Stability: User / AI</span>
+              <span className="text-[8px] font-bold text-slate-600 uppercase block mb-1 tracking-widest">
+                Stability: User / AI
+              </span>
               <div className="flex items-baseline gap-2">
-                <span className={`text-2xl font-mono ${evaluation?.judge?.risk_score > aiEvaluation?.judge?.risk_score ? 'text-amber-500' : 'text-emerald-400'}`}>
+                <span className={`text-2xl font-mono ${
+                  evaluation?.judge?.risk_score < aiEvaluation?.judge?.risk_score 
+                    ? 'text-emerald-400' // Weniger Risiko -> Grün
+                    : evaluation?.judge?.risk_score > aiEvaluation?.judge?.risk_score 
+                      ? 'text-amber-500' // Mehr Risiko -> Amber
+                      : 'text-slate-600'  // Gleich -> Neutral
+                }`}>
                   {((1 - (evaluation?.judge?.risk_score || 0)) * 100).toFixed(1)}%
                 </span>
                 <span className="text-lg text-slate-800">/</span>

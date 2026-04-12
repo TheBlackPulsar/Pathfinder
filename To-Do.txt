@@ -4,23 +4,37 @@ https://uni-kl-de.zoom-x.de/j/61307444370?pwd=KuupqrNIQ8erKGYG5EBUrVHoRfvQCj.1
 
 Offene To-Dos:
 
+- Anchors und Alte Logik synchronisieren
+
+- Ebenen auf Local Scout / Local Judge / Global erweitern. Reiter als Drop-Down & Material als Drop-Down im Drop-Down
+
+- Gleiche Visualisierung wie im Main Tab bei der Karte, dann bei Auswahl wegklappen
+
+- Länder nach Risiko einfärben in der Karte, Karte vereinfachen, bei Route nur Länder der Route einfärben
+
+- Mengenrabatt überprüfen
+
+- Materialnummern in Materialien ändern, oben rechts Scoutnamen, Features über komplette Breite, Logic Anchors raus
+
+- Decision Tree Output in %
+
+- Scout 1...5 statt Part
+
+- Stability von Kosten trennen
+
 - Confidence Score / Uncertainty
 
-- (optinal/besser) Anpassung Linie im Main Tab
+- Unterschiedliche Mengen für Parts
 
-- (optional) Unterschiedliche Mengen für Parts
+- Anpassung Linie im Main Tab
 
-- (optional) Compliance rules für jeden scout individuell / eventuell auch im frontend anpassbar
+- Compliance rules für jeden scout individuell / eventuell auch im frontend anpassbar
+
+- LightGBM im Judge testen anstelle des RF
+
+- Kombination mit Aggentic AI
 
 - Code aufräumen
-
-Abklären:
-
-- Expert Button verschieben und permanent machen (In Sidebar verlagert)
-
-- Position Scout Drop-Down okay?
-
-- Confusion Matrix Box Schriftfarbe
 
 Database/Notes:
 
