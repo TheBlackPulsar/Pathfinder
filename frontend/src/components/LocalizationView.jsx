@@ -1,13 +1,16 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, useMap, GeoJSON } from 'react-leaflet';
 import { Search, MapPin } from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import 'leaflet-routing-machine';
+import * as turf from '@turf/turf';
 
 // --- LEAFLET ICONS ---
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
+
+const API_BASE = "http://localhost:8000/api/v1";
 
 let DefaultIcon = L.icon({
     iconUrl: markerIcon,
@@ -21,15 +24,15 @@ const RPTU_COORDS = [49.424639, 7.753432];
 const WORLD_BOUNDS = [[-90, -180], [90, 180]];
 
 // --- ROUTING HELPER ---
-const RoutingMachine = ({ selectedCoords, onRouteFound }) => {
+const RoutingMachine = ({ selectedCoords, onRouteFound, onRouteGeometry }) => {
   const map = useMap();
   const routingControlRef = useRef(null);
 
   useEffect(() => {
     if (!map || !selectedCoords) return;
-    if (routingControlRef.current) map.removeControl(routingControlRef.current);
 
-    routingControlRef.current = L.Routing.control({
+    // 1. Instanz erstellen
+    const control = L.Routing.control({
       waypoints: [L.latLng(RPTU_COORDS[0], RPTU_COORDS[1]), L.latLng(selectedCoords[0], selectedCoords[1])],
       lineOptions: { styles: [{ color: '#3b82f6', weight: 4, opacity: 0.8 }] },
       addWaypoints: false,
@@ -39,19 +42,45 @@ const RoutingMachine = ({ selectedCoords, onRouteFound }) => {
       createMarker: () => null,
     }).addTo(map);
 
-    routingControlRef.current.on('routesfound', (e) => {
+    routingControlRef.current = control;
+
+    control.on('routesfound', (e) => {
       const route = e.routes[0];
-      const distKm = (route.summary.totalDistance / 1000).toFixed(0);
-      const hours = route.summary.totalTime / 3600;
-      const days = Math.floor(hours / 24);
-      const remHours = Math.round(hours % 24);
-      onRouteFound({ totalKm: distKm, duration: days > 0 ? `${days}d ${remHours}h` : `${remHours}h` });
+      if (route && routingControlRef.current) { // PRÜFUNG: Ist die Instanz noch da?
+        onRouteGeometry(route.coordinates)
+        onRouteFound({ 
+            totalKm: (route.summary.totalDistance / 1000).toFixed(0), 
+            duration: `${Math.floor(route.summary.totalTime / 3600)}h` 
+        });
+      }
     });
 
-    const container = routingControlRef.current.getContainer();
+    const container = control.getContainer();
     if (container) container.style.display = 'none';
-    return () => { if (routingControlRef.current) map.removeControl(routingControlRef.current); };
+
+    // WICHTIG: Cleanup
+    return () => {
+      if (routingControlRef.current) {
+        const control = routingControlRef.current;
+
+        // 1. Erst explizit entfernen lassen, solange das Plugin noch 'lebt'
+        try {
+          map.removeControl(control);
+        } catch (err) {
+          console.debug("Manuelle Entfernung fehlgeschlagen, erzwinge Cleanup.");
+        }
+
+        // 2. Jetzt erst die Referenzen kappen (Zombie-Modus), 
+        // falls noch asynchrone Events in der Warteschlange hängen
+        control._map = null;
+        if (control._router) control._router = { route: () => {} };
+        control._clearLines = () => {};
+        
+        routingControlRef.current = null;
+      }
+    };
   }, [map, selectedCoords, onRouteFound]);
+
   return null;
 };
 
@@ -66,6 +95,9 @@ const LocalizationView = ({ companies = [] }) => {
   const [searchTerm, setSearchTerm] = useState("");
   const [mapCenter, setMapCenter] = useState(RPTU_COORDS); 
   const [routeInfo, setRouteInfo] = useState(null);
+  const [worldData, setWorldData] = useState(null);
+  const [gpiData, setGpiData] = useState({});
+  const [activeCountries, setActiveCountries] = useState([]);
 
   const filteredCompanies = useMemo(() => {
     return companies.filter(c => 
@@ -74,6 +106,69 @@ const LocalizationView = ({ companies = [] }) => {
       c.country?.toLowerCase().includes(searchTerm.toLowerCase())
     );
   }, [searchTerm, companies]);
+
+  const getRiskColor = (isoCode) => {
+    // Suche das Land im GPI-Datensatz anhand des ISO-Codes
+    const countryEntry = Object.values(gpiData).find(entry => entry.iso3c === isoCode);
+    
+    if (!countryEntry) return "#94a3b8"; // Grau wenn Land nicht gefunden
+
+    const score = countryEntry.score;
+    if (score < 1.5) return "#22c55e"; // Grün
+    if (score < 2.0) return "#eab308"; // Gelb
+    return "#ef4444"; // Rot
+  };
+
+  const handleRouteGeometry = (coords, startCoords, endCoords) => {
+    if (!worldData) return;
+
+    // 1. Initialisiere mit den Ländern der Marker, damit Start/Ziel IMMER dabei sind
+    const initialCountries = new Set();
+    
+    // Hier prüfen wir, in welchem Land der Start-/Zielmarker liegt
+    worldData.features.forEach(feature => {
+      const ptStart = turf.point([startCoords[1], startCoords[0]]); // [lng, lat]
+      const ptEnd = turf.point([endCoords[1], endCoords[0]]);
+      
+      if (turf.booleanPointInPolygon(ptStart, feature) || 
+          turf.booleanPointInPolygon(ptEnd, feature)) {
+        initialCountries.add(feature.properties.ADM0_A3.trim());
+      }
+    });
+
+    // 2. Bestehende Logik für die Routen-Linie (nur für die Länder dazwischen)
+    const allCoords = coords.map(c => [c.lng, c.lat]);
+    const step = Math.max(1, Math.floor(allCoords.length / 200));
+    const simplifiedCoords = allCoords.filter((_, index) => index % step === 0);
+    const routeLine = turf.lineString(simplifiedCoords);
+    const bufferedRoute = turf.buffer(routeLine, 5, { units: 'kilometers' });
+
+    worldData.features.forEach(feature => {
+      if (turf.booleanIntersects(bufferedRoute, feature)) {
+        initialCountries.add(feature.properties.ADM0_A3.trim());
+      }
+    });
+
+    setActiveCountries(Array.from(initialCountries));
+  };
+
+useEffect(() => {
+  fetch(`${API_BASE}/gpi_data`) 
+    .then(res => res.json())
+    .then(data => setGpiData(data))
+    .catch(err => console.error("API Fehler:", err));
+}, []);
+
+useEffect(() => {
+  // Lädt deine von mapshaper konvertierte GeoJSON
+  fetch('/ne_50m_admin_0_countries.json')
+    .then(res => res.json())
+    .then(data => setWorldData(data));
+}, []);
+
+const activeSupplier = useMemo(() => {
+  return companies.find(c => [c.lat, c.lng].toString() === mapCenter.toString());
+}, [companies, mapCenter]);
 
   return (
     <div className="animate-in fade-in slide-in-from-bottom-8 duration-1000">
@@ -121,7 +216,7 @@ const LocalizationView = ({ companies = [] }) => {
 
             <div className="space-y-2 max-h-[60vh] overflow-y-auto pr-2 custom-scrollbar">
               <button 
-                onClick={() => { setMapCenter(RPTU_COORDS); setRouteInfo(null); }}
+                onClick={() => { setMapCenter(RPTU_COORDS); setRouteInfo(null); setActiveCountries([]); }}
                 className="w-full p-4 rounded-xl border border-blue-500/30 bg-blue-600/10 hover:bg-blue-600/20 transition-all text-left mb-4 flex flex-col group"
               >
                 <div className="text-[10px] font-black text-blue-400 uppercase tracking-widest">
@@ -136,7 +231,7 @@ const LocalizationView = ({ companies = [] }) => {
               {filteredCompanies.map((c, i) => (
                 <button 
                     key={i} 
-                    onClick={() => { setMapCenter([c.lat, c.lng]); setRouteInfo(null); }}
+                    onClick={() => { setMapCenter([c.lat, c.lng]); setRouteInfo(null); setActiveCountries([]); }}
                     className={`w-full p-4 rounded-xl border text-left transition-all group mb-2 flex flex-col
                     ${mapCenter[0] === c.lat ? 'bg-blue-600/20 border-blue-500/50 shadow-inner' : 'bg-slate-950/20 border-white/5 hover:border-white/10'}`}
                 >
@@ -159,23 +254,66 @@ const LocalizationView = ({ companies = [] }) => {
         <div className="lg:col-span-3">
           <div className="bg-slate-900/60 border border-white/10 rounded-[3rem] shadow-2xl overflow-hidden relative h-[70vh] min-h-150">
             <MapContainer 
-              center={mapCenter} zoom={13} maxBounds={WORLD_BOUNDS} maxBoundsViscosity={1.0}
+              center={mapCenter} 
+              zoom={mapCenter[0] === RPTU_COORDS[0] ? 6 : 13} // Weiter rauszoomen für Risiko-Übersicht
+              maxBounds={WORLD_BOUNDS} 
+              maxBoundsViscosity={1.0}
               style={{ height: '100%', width: '100%', background: '#0f172a' }}
             >
               <ChangeView center={mapCenter} />
               <TileLayer url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png" />
-              {mapCenter[0] !== RPTU_COORDS[0] && <RoutingMachine selectedCoords={mapCenter} onRouteFound={setRouteInfo} />}
-              <Marker position={RPTU_COORDS}><Popup><strong>RPTU</strong><br/>Kaiserslautern, Germany</Popup></Marker>
-              {filteredCompanies.map((c, i) => (
-                <Marker key={`comp-${i}`} position={[c.lat, c.lng]}>
-                  <Popup>
-                    <div className="font-sans">
-                      <strong className="text-blue-600">{c.supplier_name}</strong><br/>
-                      <span className="text-slate-600 text-xs">{c.city}, {c.country}</span>
-                    </div>
-                  </Popup>
+              
+              {/* CHOROPLETHEN LAYER FÜR COUNTRY RISK */}
+              {worldData && (
+                <GeoJSON 
+                  data={worldData} 
+                  style={(feature) => {
+                    const isoCode = feature.properties.ADM0_A3;
+                    const isRouteActive = activeCountries.length > 0;
+                    const isRouteCountry = activeCountries.includes(isoCode);
+                    
+                    // Farblogik
+                    let fillColor;
+                    if (isRouteActive) {
+                      // Nur Länder auf der Route zeigen Risiko-Farben, Rest wird hellgrau
+                      fillColor = isRouteCountry ? getRiskColor(isoCode) : "#e2e8f0";
+                    } else {
+                      // Standard-Ansicht
+                      fillColor = getRiskColor(isoCode);
+                    }
+
+                    return {
+                      fillColor: fillColor,
+                      weight: 1,
+                      color: 'white',
+                      fillOpacity: isRouteActive && !isRouteCountry ? 0.3 : 0.7
+                    };
+                  }}
+                />
+              )}
+
+              {/* ROUTING MACHINE */}
+              {mapCenter[0] !== RPTU_COORDS[0] && (
+                <RoutingMachine selectedCoords={mapCenter} startCoords={RPTU_COORDS} onRouteFound={setRouteInfo} onRouteGeometry={(coords) => handleRouteGeometry(coords, RPTU_COORDS, mapCenter)} />
+              )}
+
+              {/* MARKER */}
+              <Marker position={RPTU_COORDS} zIndexOffset={1000} />
+
+              {/* 2. RENDER LOGIK: */}
+              {/* A: Wenn Route aktiv: Zeige NUR den aktiven Supplier als Startpunkt */}
+              {routeInfo && activeSupplier ? (
+                <Marker position={[activeSupplier.lat, activeSupplier.lng]} zIndexOffset={1000}>
+                  <Popup>{activeSupplier.supplier_name}</Popup>
                 </Marker>
-              ))}
+              ) : (
+                /* B: Wenn keine Route aktiv: Zeige alle Supplier */
+                filteredCompanies.map((c, i) => (
+                  <Marker key={`comp-${i}`} position={[c.lat, c.lng]}>
+                    <Popup>{c.supplier_name}</Popup>
+                  </Marker>
+                ))
+              )}
             </MapContainer>
           </div>
         </div>

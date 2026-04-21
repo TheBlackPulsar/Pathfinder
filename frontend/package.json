@@ -11,9 +11,12 @@
   },
   "dependencies": {
     "@tailwindcss/postcss": "^4.1.18",
+    "@turf/turf": "^7.3.5",
     "@xyflow/react": "^12.10.2",
     "axios": "^1.13.4",
     "clsx": "^2.1.1",
+    "js-yaml": "^4.1.1",
+    "json5": "^2.2.3",
     "leaflet": "^1.9.4",
     "leaflet-routing-machine": "^3.2.12",
     "lucide-react": "^0.563.0",

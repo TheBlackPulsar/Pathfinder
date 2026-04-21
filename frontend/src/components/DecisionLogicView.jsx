@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { 
-  Binary, Zap, RefreshCcw, AlertTriangle, ChevronRight, Target, Network
+  Binary, Zap, RefreshCcw, ChevronRight, Target, Network
 } from 'lucide-react';
 import { ReactFlow, Background, Handle, Position, ConnectionLineType } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -19,19 +19,37 @@ const RootNode = ({ data }) => (
 );
 
 const ConditionNode = ({ data }) => (
-  <div style={{ width: '300px', minHeight: '80px' }} className="flex flex-col justify-center px-6 bg-slate-900/90 border border-purple-500/40 rounded-2xl shadow-xl backdrop-blur-md">
+  <div 
+    style={{ width: '300px', minHeight: '80px' }} 
+    className={`flex flex-col justify-center px-6 rounded-2xl shadow-xl backdrop-blur-md border transition-all duration-500
+      ${data.isActive 
+        ? 'bg-blue-600/30 border-blue-400 shadow-blue-500/40' 
+        : 'bg-slate-900/90 border-purple-500/40 opacity-40'}`}
+  >
     <Handle type="target" position={Position.Left} className="opacity-0!" />
-    <div className="text-[20px] text-purple-400 uppercase font-black mb-1 tracking-widest text-center">Branch Condition</div>
+    <div className={`text-[20px] uppercase font-black mb-1 tracking-widest text-center ${data.isActive ? 'text-blue-400' : 'text-purple-400'}`}>
+        Branch Condition
+    </div>
     <div className="text-[18px] font-mono text-slate-200 font-medium leading-snug text-center">{data.text}</div>
     <Handle type="source" position={Position.Right} className="opacity-0!" />
   </div>
 );
 
 const OutcomeNode = ({ data }) => (
-  <div style={{ width: '180px', minHeight: '80px' }} className="flex flex-col justify-center px-4 bg-emerald-500/10 border-2 border-emerald-500/40 rounded-2xl shadow-[0_0_20px_rgba(16,185,129,0.1)]">
+  <div 
+    style={{ width: '180px', minHeight: '80px' }} 
+    className={`flex flex-col justify-center px-4 border-2 rounded-2xl transition-all duration-500
+      ${data.isActive 
+        ? 'bg-emerald-500/20 border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.3)]' 
+        : 'bg-slate-900/50 border-slate-700 opacity-30 grayscale'}`} // Verblasst & Graustufen wenn inaktiv
+  >
     <Handle type="target" position={Position.Left} className="opacity-0!" />
-    <div className="text-[20px] text-emerald-500 uppercase font-black mb-1 tracking-widest text-center">Outcome</div>
-    <div className="text-[18px] font-black font-mono text-white text-center">{data.text}</div>
+    <div className={`text-[18px] uppercase font-black mb-1 tracking-widest text-center ${data.isActive ? 'text-emerald-500' : 'text-slate-500'}`}>
+      Outcome
+    </div>
+    <div className={`text-[18px] font-black font-mono text-center ${data.isActive ? 'text-white' : 'text-slate-500'}`}>
+      {data.text}
+    </div>
   </div>
 );
 
@@ -45,13 +63,14 @@ const DecisionLogicView = ({ judgeCandidates }) => {
   const [selectedIdx, setSelectedIdx] = useState(null);
   const [sample, setSample] = useState(null);
   const [shap, setShap] = useState(null);
-  const [anchors, setAnchors] = useState(null);
+  const [explainlocal, setexplainlocal] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
 
   const allCandidates = judgeCandidates ? Object.values(judgeCandidates).flat().slice(0, 25) : [];
 
   // Whitelist Definition für Active Features
   const FEATURE_WHITELIST = [
+    'part_name',
     'part_id', 
     'price', 
     'reliability', 
@@ -80,9 +99,12 @@ const DecisionLogicView = ({ judgeCandidates }) => {
 const { flowNodes, flowEdges } = useMemo(() => {
   const nodes = [];
   const edges = [];
-  const treeData = parseLogicTree(anchors?.logic_tree);
+  const treeData = parseLogicTree(explainlocal?.logic_tree);
+  
+  // Extrahiere den aktiven Pfad aus den neuen Backend-Daten
+  const activePathRules = explainlocal?.active_path || [];
+  const fidelity = explainlocal?.fidelity_r2 || 0;
 
-  // Hilfsfunktion: Zählt, wie viele Endknoten (Outcomes) ein Ast hat
   const countLeaves = (node) => {
     if (node.children.length === 0) return 1;
     return node.children.reduce((acc, child) => acc + countLeaves(child), 0);
@@ -93,60 +115,96 @@ const { flowNodes, flowEdges } = useMemo(() => {
     id: ROOT_ID,
     type: 'root',
     position: { x: 0, y: 0 },
-    data: { text: '' },
+    data: { text: `Fidelity: ${(fidelity * 100).toFixed(1)}%` }, // Zeige Fidelity an der Root
     draggable: false,
     selectable: false,
   });
 
-  // Der NODE_SPACING Wert bestimmt den Mindestabstand zwischen zwei Endknoten
   const NODE_SPACING = 120; 
 
-  const traverse = (children, parentId, level, yOffset, parentScope) => {
-    const totalLeavesInLevel = children.reduce((acc, child) => acc + countLeaves(child), 0);
+const traverse = (children, parentId, level, yOffset, parentIsActive = false) => {
+  // 1. Platzbedarf für dieses Level berechnen (basierend auf der Anzahl der Blätter)
+  const totalLeavesInLevel = children.reduce((acc, child) => acc + countLeaves(child), 0);
+  
+  // Startpunkt für das vertikale Zentrieren der Gruppe
+  let currentY = yOffset - (totalLeavesInLevel * NODE_SPACING) / 2;
+
+  children.forEach((node, index) => {
+    const leavesCount = countLeaves(node);
+    const currentPathId = `${parentId}-${level}-${index}`;
+    const isOutcome = node.text.includes('value:');
     
-    let currentY = yOffset - (totalLeavesInLevel * NODE_SPACING) / 2;
-
-    children.forEach((node, index) => {
-      const leavesCount = countLeaves(node);
-      const currentPathId = `${parentId}-${level}-${index}`;
-      const isOutcome = node.text.includes('value:');
-      
-      // Zentriere den Knoten innerhalb des Raums, den seine eigenen Blätter einnehmen
-      const nodeY = currentY + (leavesCount * NODE_SPACING) / 2;
-
-      nodes.push({
-        id: currentPathId,
-        type: isOutcome ? 'outcome' : 'condition',
-        position: { x: (level + 1) * 350, y: nodeY },
-        data: { text: node.text.replace('value:', '').replace(/[[]]/g, '') },
-        draggable: false,
-        selectable: false,
-      });
-
-      edges.push({
-        id: `e-${parentId}-${currentPathId}`,
-        source: parentId,
-        target: currentPathId,
-        type: ConnectionLineType.SmoothStep,
-        animated: isOutcome,
-        style: { stroke: isOutcome ? '#10b981' : '#475569', strokeWidth: 2.5 },
-      });
-
-      if (node.children.length > 0) {
-        traverse(node.children, currentPathId, level + 1, nodeY, leavesCount * NODE_SPACING);
-      }
-
-      // Rücke den Startpunkt für das nächste Geschwisterkind vor
-      currentY += leavesCount * NODE_SPACING;
+    // --- LOGIK FÜR DIE AKTIVIERUNG (HIGHLIGHTING) ---
+    // Prüfe, ob die Bedingung dieses Knotens im active_path des Backends steht
+    const isConditionMet = activePathRules.some(rule => {
+      const featureName = rule.split(' ')[0];
+      // Normalisierung: Backend liefert ≤, Baum-Text oft <=
+      const normalizedNodeText = node.text.replace('<=', '≤');
+      return normalizedNodeText.includes(featureName) && 
+             ((normalizedNodeText.includes('≤') && rule.includes('≤')) || 
+              (normalizedNodeText.includes('>') && rule.includes('>')));
     });
-  };
+
+    // Ein Knoten ist aktiv, wenn:
+    // a) Es die Wurzel ist (Initialer Start)
+    // b) Er ein Split ist, der zutrifft UND der Pfad dorthin aktiv war
+    // c) Er ein Outcome ist UND der Pfad dorthin aktiv war
+    let isActive = false;
+    if (parentId === ROOT_ID) {
+      isActive = isConditionMet;
+    } else if (isOutcome) {
+      isActive = parentIsActive; 
+    } else {
+      isActive = parentIsActive && isConditionMet;
+    }
+
+    // --- POSITIONIERUNG ---
+    const nodeY = currentY + (leavesCount * NODE_SPACING) / 2;
+
+    // --- KNOTEN HINZUFÜGEN ---
+    nodes.push({
+      id: currentPathId,
+      type: isOutcome ? 'outcome' : 'condition',
+      position: { x: (level + 1) * 350, y: nodeY },
+      data: { 
+        text: node.text.replace('value:', '').replace(/[[]]/g, ''),
+        isActive: isActive // Reiche Status an die Custom Nodes (RootNode, ConditionNode, OutcomeNode) weiter
+      },
+      draggable: false,
+      selectable: false,
+    });
+
+    // --- KANTE HINZUFÜGEN ---
+    edges.push({
+      id: `e-${parentId}-${currentPathId}`,
+      source: parentId,
+      target: currentPathId,
+      type: ConnectionLineType.SmoothStep,
+      animated: isActive, // Nur der aktive Pfad "fließt"
+      style: { 
+        // Aktive Pfade: Blau (Split) oder Grün (Outcome). Inaktive Pfade: Dunkles Schiefergrau
+        stroke: isActive ? (isOutcome ? '#10b981' : '#3b82f6') : '#1e293b', 
+        strokeWidth: isActive ? 4 : 1.5,
+        opacity: isActive ? 1 : 0.2, // Nicht erreichte Pfade verblassen stark
+      },
+    });
+
+    // --- REKURSION ---
+    if (node.children.length > 0) {
+      traverse(node.children, currentPathId, level + 1, nodeY, isActive);
+    }
+
+    // Y-Offset für das nächste Geschwisterkind vorschieben
+    currentY += leavesCount * NODE_SPACING;
+  });
+};
 
   if (treeData.length > 0) {
-    traverse(treeData, ROOT_ID, 0, 0, 0);
+    traverse(treeData, ROOT_ID, 0, 0, true);
   }
 
   return { flowNodes: nodes, flowEdges: edges };
-}, [anchors]);
+}, [explainlocal]);
 
   const fetchLogic = useCallback(async (inputData, targetLevel, partId = 1) => {
     setIsLoading(true);
@@ -155,10 +213,10 @@ const { flowNodes, flowEdges } = useMemo(() => {
       const queryPath = `?model_type=${targetLevel}&part_id=${partId}`;
       const [shapRes, anchorRes] = await Promise.all([
         fetch(`${API_BASE}/shap_values${queryPath}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(inputData) }),
-        fetch(`${API_BASE}/anchors${queryPath}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(inputData) })
+        fetch(`${API_BASE}/explainlocal${queryPath}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(inputData) })
       ]);
       setShap(await shapRes.json());
-      setAnchors(await anchorRes.json());
+      setexplainlocal(await anchorRes.json());
     } catch (err) { console.error(err); } finally { setIsLoading(false); }
   }, []);
 
@@ -220,27 +278,31 @@ const { flowNodes, flowEdges } = useMemo(() => {
             </div>
           ) : (
             <>
-              {/* FEATURE & ANCHOR TILES */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                <div className="bg-slate-900/40 border border-white/5 p-8 rounded-[2.5rem] backdrop-blur-xl shadow-xl">
-                  <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-6 flex items-center gap-2"><Target size={14} className="text-blue-500" /> Input Features</h3>
-                  <div className="grid grid-cols-2 gap-x-6 gap-y-3">
-                    {sample && Object.entries(sample)
-                      .filter(([k]) => FEATURE_WHITELIST.includes(k)) // Whitelist-Filterung
-                      .map(([k, v]) => {
-                        const isPartId = k === 'part_id';
-                        return (
-                          <div key={k} className="flex flex-col border-b border-white/5 pb-2">
-                            <span className="text-[10px] uppercase font-bold tracking-tighter text-slate-600">{k.replace(/_/g, ' ')}</span>
-                            <span className={`text-xs font-mono ${isPartId ? 'text-white-400 font-bold' : 'text-slate-200'}`}>
-                              {typeof v === 'number' ? v.toFixed(3) : v}
-                            </span>
-                          </div>
-                        );
-                      })}
-                  </div>
+              {/* FEATURE TILE */}
+              <div className="bg-slate-900/40 border border-white/5 p-8 rounded-[2.5rem] backdrop-blur-xl shadow-xl">
+                <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-6 flex items-center gap-2"><Target size={14} className="text-blue-500" /> Input Features</h3>
+                <div className="grid grid-cols-4 gap-x-6 gap-y-2">
+                  {sample && Object.entries(sample)
+                    .filter(([k]) => FEATURE_WHITELIST.includes(k))
+                    .sort(([a], [b]) => (a === 'part_name' ? -1 : b === 'part_name' ? 1 : 0))
+                    .map(([k, v]) => {
+                      // Falls das Feld die ID ist, nichts rendern
+                      if (k === 'part_id') return null;
+
+                      return (
+                        <div key={k} className="flex flex-col border-b border-white/5 pb-2">
+                          <span className="text-[10px] uppercase font-bold tracking-tighter text-slate-600">
+                            {k.replace(/_/g, ' ')}
+                          </span>
+                          <span className="text-xs font-mono text-slate-200">
+                            {typeof v === 'number' ? v.toFixed(3) : v}
+                          </span>
+                        </div>
+                      );
+                    })}
                 </div>
               </div>
+
 
               {/* IMPACT SCORE */}
               <div className="bg-slate-900/40 border border-white/5 p-10 rounded-[3rem] backdrop-blur-xl relative overflow-hidden shadow-2xl">

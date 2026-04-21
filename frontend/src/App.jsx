@@ -3,6 +3,7 @@ import {
   RefreshCcw, ShieldCheck, ChevronDown, LayoutDashboard, 
   Settings, Activity, Binary, MapPin, Route
 } from 'lucide-react';
+import jsyaml from 'js-yaml';
 
 // IMPORT DER EXTERNEN KOMPONENTEN
 import ModelInsightsView from './components/ModelInsightsView';
@@ -45,6 +46,10 @@ const App = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
   const [isTraining, setIsTraining] = useState(false);
+  const [complianceYaml, setComplianceYaml] = useState('{}'); 
+  const [isValidYaml, setIsValidYaml] = useState(true);
+  const [config, setConfig] = useState(null);
+  const [settings, setSettings] = useState(null);
   
   // --- Visual States (Paths) ---
   const [coords, setCoords] = useState({});
@@ -99,6 +104,17 @@ const App = () => {
     }
   };
 
+  const fetchSettings = async () => {
+    const res = await fetch(`${API_BASE}/settings`);
+    const result = await res.json();
+    
+    // 1. Logik-Daten für die App
+    setSettings(result.data); 
+    
+    // 2. RAW-Inhalt direkt in den Editor (BEHÄLT KOMMENTARE!)
+    setComplianceYaml(result.raw); 
+  };
+
   const handleGenerateData = async () => {
     setIsGenerating(true);
     try {
@@ -133,23 +149,13 @@ const App = () => {
     }
   };
 
-  const handleSaveSettings = async () => {
-    setIsSaving(true);
-    try {
-      const res = await fetch(`${API_BASE}/settings`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ default_order_quantity: orderQuantity }),
-      });
-      if (!res.ok) throw new Error("Fehler beim Speichern");
-      await initDashboard(); 
-      setShowSuccess(true);
-      setTimeout(() => setShowSuccess(false), 2000);
-    } catch (err) {
-      console.error("Save Settings failed:", err);
-    } finally {
-      setIsSaving(false);
-    }
+  const handleReset = async () => {
+    const res = await fetch(`${API_BASE}/settings/reset`, { method: 'POST' });
+    const result = await res.json();
+    
+    setSettings(result.data);
+    setComplianceYaml(result.raw); // Hier setzt du jetzt das Rohtext-Feld!
+    setIsValidYaml(true);
   };
 
   const handleTrainModel = async () => {
@@ -192,6 +198,52 @@ const App = () => {
     }
   };
 
+  const handleConfigChange = (newVal) => {
+    setComplianceYaml(newVal);
+    try {
+      jsyaml.load(newVal); // Validierung mit dem YAML-Parser
+      setIsValidYaml(true);
+    } catch (e) {
+      setIsValidYaml(false); // Validierungsfehler für das UI
+    }
+  };
+
+  // --- Speichern-Logik (Backend-Anbindung) ---
+  const handleSave = async (isExpertUpdate = false) => {
+    setIsSaving(true);
+    try {
+      const currentConfig = jsyaml.load(complianceYaml);
+      // Mengen aus dem State injizieren
+      currentConfig.inventory_settings.part_specific_quantities = settings.inventory_settings.part_specific_quantities;
+      const updatedYaml = jsyaml.dump(currentConfig);
+      
+      const res = await fetch(`${API_BASE}/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ raw_content: updatedYaml }),
+      });
+
+      if (!res.ok) throw new Error(await res.text());
+      
+      // LOGIK-WEICHE:
+      if (isExpertUpdate) {
+        // Bei Compliance-Änderung: Modell muss neu lernen
+        await handleTrainModel(); 
+      } else {
+        // Bei reiner Mengenänderung: Einfach nur Dashboard neu berechnen
+        // Wir rufen initDashboard auf, um die neuen Synergien zu ziehen
+        await initDashboard();
+      }
+      
+      setShowSuccess(true);
+    } catch (err) {
+      console.error("Save Error:", err);
+      alert("Speichern fehlgeschlagen: " + err.message);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   // --- Logik: Path Drawing ---
   const updateCoords = () => {
     const newCoords = {};
@@ -207,7 +259,10 @@ const App = () => {
     setCoords(newCoords);
   };
 
-  useEffect(() => { initDashboard(); }, []);
+  useEffect(() => { 
+    initDashboard();
+    fetchSettings();
+   }, []);
 
   useEffect(() => {
     const timer = setTimeout(updateCoords, 450);
@@ -318,7 +373,7 @@ const App = () => {
         <div className="grid grid-cols-5 gap-x-4 gap-y-2 relative z-10 w-full table-fixed">
           {[1, 2, 3, 4, 5].map(pId => (
             <div key={`h-${pId}`} className="text-center pb-2 border-b border-slate-800/50 mx-4">
-               <span className="text-[10px] font-bold text-slate-600 uppercase tracking-[0.4em]">PART {pId}</span>
+               <span className="text-[10px] font-bold text-slate-600 uppercase tracking-[0.4em]">Scout {pId}</span>
             </div>
           ))}
 
@@ -426,19 +481,27 @@ const App = () => {
           {activeTab === 'logic' && <DecisionLogicView judgeCandidates={data} />}
           
           {/* SettingsView Aufruf mit Props */}
-          {activeTab === 'settings' && (
-            <SettingsView 
+          {activeTab === 'settings' && settings && (
+            <SettingsView
+              data={data}
+              API_BASE={API_BASE} 
+              settings={settings}
+              setSettings={setSettings}
+              isExpertMode={isExpertMode}
               isTraining={isTraining}
               handleTrainModel={handleTrainModel}
               isGenerating={isGenerating}
               handleGenerateData={handleGenerateData}
               isUploading={isUploading}
               handleFileUpload={handleFileUpload}
-              orderQuantity={orderQuantity}
-              setOrderQuantity={setOrderQuantity}
-              handleSaveSettings={handleSaveSettings}
               isSaving={isSaving}
               showSuccess={showSuccess}
+              complianceYaml={complianceYaml}
+              setComplianceYaml={setComplianceYaml}
+              handleConfigChange={handleConfigChange}
+              isValidYaml={isValidYaml}
+              handleSave={handleSave}
+              handleReset={handleReset}
             />
           )}
         </div>

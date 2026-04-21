@@ -5,32 +5,36 @@ import os
 
 def run_data_generation(n_parts=5, suppliers_per_part=1000):
     total_rows = n_parts * suppliers_per_part
-    base_path = r"E:\Pathlight\backend"
-    
-    # Pfade zu deinen Quelldateien
+
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    base_path = os.path.abspath(os.path.join(current_dir, "..", ".."))
+
+    # Path to Sourcefiles
     names_path = os.path.join(base_path, "supplier_name.csv")
     cities_path = os.path.join(base_path, "worldcities", "worldcities.csv")
     gpi_path = os.path.join(base_path, "global_peace_index_2023.csv")
     output_path = os.path.join(base_path, "supply_chain_data.csv")
 
-    # --- 1. DATEN LADEN & NAMEN IMPORTIEREN ---
+    # Materials
+    part_names = ["screw", "case", "board", "seal", "fan"]
+
+    # Load data and import names
     if not all(os.path.exists(p) for p in [names_path, cities_path, gpi_path]):
         raise FileNotFoundError("Checke deine Pfade: Eine der CSV-Dateien fehlt!")
 
-    # Namen aus deiner CSV laden (statt sie zufällig zu generieren)
     with open(names_path, 'r', encoding='utf-8') as f:
         all_names = [line.strip() for line in f if line.strip() and line.strip().lower() != "supplier_name"]
 
-    # --- 2. GPI & MAPPING VORBEREITEN ---
+    # GPI to country risk mapping
     gpi_df = pd.read_csv(gpi_path)
     gpi_df['Country_Match'] = gpi_df['Country'].str.strip().str.lower()
     gpi_clean = gpi_df.groupby('Country_Match')['Overall Scores'].mean().reset_index()
     
-    # Spezialfall: 0 (PSE/SSD) als Risiko 1.0 (entspricht GPI Score 5.0)
+    # Special cases
     gpi_clean.loc[gpi_clean['Overall Scores'] <= 0.1, 'Overall Scores'] = 5.0
     gpi_clean['country_risk'] = np.clip(np.round((gpi_clean['Overall Scores'] - 1) / 4, 4), 0, 1)
 
-    # --- 3. STÄDTE & LÄNDER MAPPING ---
+    # City and country mapping
     cities_df = pd.read_csv(cities_path, usecols=['city', 'country', 'lat', 'lng'])
     country_mapping = {
         "united states": "united states of america", 
@@ -41,39 +45,40 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
     }
     cities_df['Country_Match'] = cities_df['country'].str.strip().str.lower().replace(country_mapping)
     
-    # Zufälliges Sample für die gesamte Datenmenge
+    # Random coords sample
     coords_sample = cities_df.sample(n=total_rows, replace=True).reset_index(drop=True)
 
-    # --- 4. HAUPT-GENERIERUNG ---
+    # Main generation loop
     weights = {'price': 0.3, 'reliability': 0.45, 'lead_time': 0.1, 'country_risk': 0.35}
     data = []
 
     for i in range(total_rows):
-        p_id = (i // suppliers_per_part) + 1
+        part_id = (i // suppliers_per_part)
+        current_part_name = part_names[part_id]
         price = np.random.uniform(50, 1000)
         reliability = np.random.uniform(0.65, 0.99)
         lead_time = np.random.randint(3, 60)
         
-        # Land/Stadt-Daten für diese Zeile
+        # City/Country
         current_geo = coords_sample.iloc[i]
         country_match_val = current_geo['Country_Match']
         
-        # Risiko-Match
+        # Risk-Match
         risk_row = gpi_clean[gpi_clean['Country_Match'] == country_match_val]
         c_risk = risk_row['country_risk'].values[0] if not risk_row.empty else 0.275
         
-        # Parameter für das ML-Modell (Wichtig: Naming-Consistency)
         discount_percent = np.clip(0.05 + (c_risk * 0.1) - (reliability - 0.65) * 0.1 + np.random.uniform(-0.02, 0.05), 0.02, 0.15)
         discount_threshold = random.choice([500, 1000, 1500, 2500, 5000])
 
-        # Scoring-Logik
+        # Scores
         norm_score = (reliability * weights['reliability']) + \
                      ((1 - (price/1000)) * weights['price']) + \
                      ((1 - c_risk) * weights['country_risk']) + \
                      ((1 - (lead_time/60)) * weights['lead_time'])
 
         data.append({
-            "part_id": p_id,
+            "part_id": part_id + 1,
+            "part_name": current_part_name,
             "supplier_name": np.random.choice(all_names),
             "price": round(price, 2),
             "reliability": round(reliability, 2),
@@ -91,8 +96,9 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
             "discount_percent": round(discount_percent, 4)
         })
 
-    # --- 5. SPEICHERN ---
+    # Shuffle and save
     df = pd.DataFrame(data)
+    df = df.sample(frac=1).reset_index(drop=True)
     df.to_csv(output_path, index=False, encoding='utf-8')
     return f"Erfolg: {len(df)} Zeilen mit echten Namen aus CSV generiert."
 

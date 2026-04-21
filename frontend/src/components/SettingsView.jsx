@@ -1,10 +1,14 @@
 import React from 'react';
 import { 
-  Binary, Activity, Package, RefreshCcw, Loader2, Zap, Save, Check, Cpu, 
+  Binary, Package, RefreshCcw, Loader2, Zap, Save, Check, Cpu, 
   Wrench, Upload
 } from 'lucide-react';
 
-const SettingsView = ({ 
+const SettingsView = ({
+  data,
+  API_BASE,
+  settings,
+  setSettings, 
   isGenerating, 
   handleGenerateData, 
   isUploading, 
@@ -15,8 +19,32 @@ const SettingsView = ({
   isSaving, 
   showSuccess,
   isTraining,
-  handleTrainModel
+  handleTrainModel,
+  complianceYaml,
+  setComplianceYaml={setComplianceYaml},
+  handleConfigChange,
+  isValidYaml,
+  handleSave,
+  isExpertMode,
+  handleReset
 }) => {
+  const [wizardStep, setWizardStep] = React.useState(0);
+  
+  const partIds = React.useMemo(() => {
+    return settings?.inventory_settings?.part_specific_quantities 
+      ? Object.keys(settings.inventory_settings.part_specific_quantities) 
+      : [];
+  }, [settings?.inventory_settings?.part_specific_quantities]);
+  
+  const currentPartId = partIds[wizardStep];
+  const totalSteps = partIds.length;
+  const isLastStep = wizardStep === totalSteps - 1;
+  
+  const currentPartName = React.useMemo(() => {
+    const partData = data[currentPartId]?.[0]; 
+    return partData ? partData.part_name : `part_${currentPartId}`;
+  }, [currentPartId, data]);
+
   return (
     /* Äußerer Container ohne pt-10, damit -mt-6 im Header greift */
     <div className="animate-in fade-in zoom-in-95 duration-1000">
@@ -108,35 +136,141 @@ const SettingsView = ({
           {/* ORDER QUANTITY CARD */}
           <div className="bg-slate-900/40 p-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 backdrop-blur-md flex flex-col justify-between">
             <div>
-              <div className="flex items-center gap-3 mb-4">
-                <div className="p-2 bg-blue-500/10 rounded-lg border border-blue-500/20">
-                  <Package size={20} className="text-blue-400" />
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 bg-blue-500/10 rounded-lg border border-blue-500/20">
+                    <Package size={20} className="text-blue-400" />
+                  </div>
+                  <h3 className="text-xl font-bold text-white tracking-tight">Order Quantity</h3>
                 </div>
-                <h3 className="text-xl font-bold text-white tracking-tight">Order Quantity</h3>
+                {/* Fortschritts-Anzeige */}
+                {totalSteps > 0 && (
+                  <span className="text-[10px] font-mono text-slate-500 bg-slate-800/50 px-2 py-1 rounded-md border border-white/5">
+                    {wizardStep + 1} / {totalSteps}
+                  </span>
+                )}
               </div>
+
               <p className="text-xs text-slate-500 font-mono uppercase tracking-widest leading-relaxed mb-4">
-                Adjusts the globale order quantity.
+                Adjusts the scouts order quantity.
               </p>
-              <div className="relative mb-8">
+
+              {/* DESIGN: INPUT MIT LABEL */}
+              <div className="flex w-full items-center bg-black/40 border border-white/10 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-blue-500/40 focus-within:border-blue-500/50 transition-all duration-200">
+  
+                {/* DER PREFIX-TEIL (LABEL) */}
+                <div className="bg-white/5 px-4 py-3 border-r border-white/10">
+                  <span className="text-blue-400 font-mono text-xl whitespace-nowrap font-bold">
+                    {currentPartName} =
+                  </span>
+                </div>
+
+                {/* DER INPUT-TEIL */}
                 <input 
                   type="number"
                   min="0"
-                  value={orderQuantity}
-                  onChange={(e) => setOrderQuantity(Math.max(0, parseInt(e.target.value) || 0))}
-                  className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-blue-400 font-mono text-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500/50 transition-all duration-200"
+                  value={settings?.inventory_settings?.part_specific_quantities[currentPartId] || 0}
+                  onChange={(e) => {
+                    const val = Math.max(0, parseInt(e.target.value) || 0);
+                    setSettings(prev => ({
+                      ...prev,
+                      inventory_settings: { 
+                        ...prev.inventory_settings, 
+                        part_specific_quantities: {
+                          ...prev.inventory_settings.part_specific_quantities,
+                          [currentPartId]: val
+                        }
+                      }
+                    }));
+                  }}
+                  className="flex-1 bg-transparent px-4 py-3 text-blue-400 font-mono text-xl focus:outline-none"
                 />
               </div>
             </div>
-            <button
-              onClick={handleSaveSettings}
-              disabled={isSaving}
-              className={`relative flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-black transition-all duration-300 ${isSaving ? 'bg-slate-800 text-slate-500' : showSuccess ? 'bg-blue-500/20 text-blue-400 border border-blue-500/40' : 'bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 active:scale-95 group'}`}
-            >
-              {isSaving ? <Loader2 className="animate-spin" size={18} /> : showSuccess ? <Check size={18} /> : <Save size={18} />}
-              <span className="uppercase tracking-widest text-[10px]">{isSaving ? 'Saving...' : showSuccess ? 'Saved' : 'Save'}</span>
-            </button>
+
+            {/* BUTTONS */}
+            <div className="flex gap-2">
+              {wizardStep > 0 && (
+                <button
+                  onClick={() => setWizardStep(prev => prev - 1)}
+                  className="px-6 py-4 rounded-2xl bg-slate-800 text-slate-400 hover:text-white border border-white/5 transition-all"
+                >
+                  Back
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  if (isLastStep || totalSteps === 0) {
+                    handleSave(false); // <--- Hier reicht einfaches Speichern
+                  } else {
+                    setWizardStep(prev => prev + 1);
+                  }
+                }}
+                disabled={isSaving}
+                className={`flex-1 relative flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-black transition-all duration-300 ${isSaving ? 'bg-slate-800 text-slate-500' : 'bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 active:scale-95'}`}
+              >
+                <Save size={18} />
+                <span className="uppercase tracking-widest text-[10px]">
+                  {isSaving ? 'Saving...' : (isLastStep || totalSteps === 0 ? 'Save All' : 'Next Part')}
+                </span>
+              </button>
+            </div>
           </div>
 
+          {/* COMPLIANCE RULES CARD (Neu) */}
+          {isExpertMode && (
+            <div className="md:col-span-2 bg-slate-900/40 p-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 backdrop-blur-md">
+              
+              <div className="flex justify-between items-center mb-6">
+                {/* Linke Seite: Icon & Title + Status */}
+                <div className="flex items-center gap-6">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 bg-blue-500/10 rounded-lg border border-blue-500/20">
+                      <Check size={20} className="text-blue-400" />
+                    </div>
+                    <h3 className="text-xl font-bold text-white tracking-tight">Compliance Rule Config</h3>
+                  </div>
+                  
+                  {/* Validierungs-Status (jetzt links neben dem Button) */}
+                  <div className={`px-3 py-1 rounded-full text-[10px] font-mono uppercase tracking-tighter border ${isValidYaml ? 'border-emerald-500/30 text-emerald-400 bg-emerald-500/10' : 'border-rose-500/30 text-rose-400 bg-rose-500/10'}`}>
+                    {isValidYaml ? 'Config Valid' : 'Confiig Invalid'}
+                  </div>
+                </div>
+
+                {/* Rechte Seite: Reset Button oben rechts */}
+                <button
+                  onClick={async () => {
+                    // Rufe die Funktion auf, die du von App.jsx als Prop erhältst
+                    await handleReset();
+                  }}
+                  className="p-3 rounded-xl bg-slate-800 text-slate-400 hover:text-white border border-white/5 hover:bg-slate-700 transition-all flex items-center gap-2"
+                  title="Reset to Defaults"
+                >
+                  <RefreshCcw size={16} />
+                </button>
+              </div>
+
+              <div className="relative group">
+                <textarea
+                  value={complianceYaml}
+                  onChange={(e) => handleConfigChange(e.target.value)}
+                  spellCheck="false"
+                  className="w-full h-64 bg-black/60 border border-white/5 rounded-2xl p-6 text-blue-300 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500/40 transition-all resize-none shadow-inner"
+                />
+              </div>
+              
+              <div className="flex gap-4 mt-6">
+                <button
+                  onClick={() => handleSave(true)}
+                  disabled={!isValidYaml || isSaving}
+                  className={`flex-1 flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-black transition-all duration-300 ${!isValidYaml ? 'opacity-50 cursor-not-allowed bg-slate-800' : 'bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 active:scale-95'}`}
+                >
+                  <Save size={18} />
+                  <span className="uppercase tracking-widest text-[10px]">Apply Config</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

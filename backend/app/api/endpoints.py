@@ -5,16 +5,23 @@ import pandas as pd
 import os
 import joblib
 import shutil
-import json
+import yaml
 from pydantic import BaseModel
+import traceback
 
 router = APIRouter()
 ai = SupplyChainAI()
 DATA_FILE = "supply_chain_data.csv"
-SETTINGS_FILE = "app/core/settings.json"
+SETTINGS_FILE = "app/core/settings.yaml"
+SETTINGS_DEFAULT_FILE = "app/core/settings_default.yaml"
 
 class Settings(BaseModel):
     default_order_quantity: int
+
+def load_config(file_path):
+    with open(file_path, "r", encoding="utf-8") as f:
+        # yaml.safe_load ist der Standard für sicheres Einlesen von YAML
+        return yaml.safe_load(f)
 
 @router.post("/train")
 def train_route():
@@ -29,13 +36,14 @@ def train_route():
 
 @router.post("/optimize")
 def optimize_route():
+
     df = pd.read_csv(DATA_FILE)
     all_part_ids = sorted(df['part_id'].unique().tolist())
     
-    # Wir bauen das Buffet exakt so auf, wie das Frontend es sieht
+    # 2. Buffet mit der AKTUELLEN Menge aufbauen
     candidates_map = {p_id: get_stable_top_5(p_id, df, ai) for p_id in all_part_ids}
     
-    # Der Judge wählt nun NUR noch aus diesen Listen
+    # 3. Optimierung starten
     return ai.optimize(candidates_map)
 
 @router.post("/evaluate")
@@ -71,31 +79,56 @@ def shap_route(data: dict, model_type: str = "scout", part_id: int = 1): # part_
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-@router.post("/anchors")
-def anchor_route(data: dict, model_type: str = "scout", part_id: int = 1): # part_id hinzugefügt
+@router.post("/explainlocal") # Umbenannt von /anchors
+def local_explanation_route(data: dict, model_type: str = "scout", part_id: int = 1):
     try:
         input_df = pd.DataFrame([data])
-        return ai.get_anchor_explanation(input_df, model_type, part_id=part_id)
+        
+        # Aufruf der aktualisierten Logik
+        explanation = ai.get_local_sensitivity_tree(input_df, model_type, part_id=part_id)
+        
+        # Zusätzlicher Backend-Print für den API-Status
+        r2 = explanation.get("fidelity_r2", 0)
+        status = "OK" if r2 >= 0.5 else "UNSTABLE"
+        print(f"API Call /explain-local: {model_type} (ID {part_id}) -> Fidelity: {r2:.4f} [{status}]")
+            
+        return explanation
     except Exception as e:
+        print(f"ERROR in /explain-local: {str(e)}") # Fehler-Logging
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
     
-def get_stable_top_5(p_id, df, ai_model):
+def get_stable_top_5(p_id, df, ai_model, quantity=None):
     part_df = df[df['part_id'] == p_id].copy()
     if part_df.empty: return []
 
-    part_df = ai._prepare_scout_features(part_df)
+    # Falls keine Menge übergeben wurde, hol sie aus den Settings
+    if quantity is None:
+        quantity = ai_model._get_quantity_for_part(p_id)
+
+    # NEU: Berechne effektive Kosten für JEDEN Lieferanten in der Liste
+    # Wir nutzen die bereits existierende Logik der Engine
+    eff_costs = []
+    for _, row in part_df.iterrows():
+        # Wir berechnen die Kosten für diesen einen Lieferanten
+        c = ai_model._calculate_effective_costs(pd.DataFrame([row]), order_quantity=quantity)
+        eff_costs.append(c)
     
-    # NEU: Den spezifischen Scout für diese ID holen
+    part_df['effective_total_cost'] = eff_costs
+
+    # Scout-Score wie bisher berechnen
+    part_df_prepared = ai_model._prepare_scout_features(part_df)
     model = ai_model.scout_models.get(int(p_id))
     
     if model:
-        X = part_df[ai_model.scout_features]
+        X = part_df_prepared[ai_model.scout_features]
         part_df['scout_score'] = model.predict_proba(X)[:, 1]
     else:
-        part_df['scout_score'] = 0.0 # Fallback
+        part_df['scout_score'] = 0.0
     
+    # JETZT: Sortiere nach Scout-Score (Risiko) UND den effektiven Kosten
     return part_df.sort_values(
-        by=['scout_score', 'price'], 
+        by=['scout_score', 'effective_total_cost'], 
         ascending=[False, True]
     ).head(5).to_dict(orient='records')
 
@@ -109,14 +142,44 @@ async def upload_csv(file: UploadFile = File(...)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Upload fehlgeschlagen: {str(e)}")
     
-@router.post("/settings")
-def update_settings(settings: Settings):
+@router.get("/settings")
+def get_settings():
     try:
-        with open(SETTINGS_FILE, "w") as f:
-            json.dump(settings.dict(), f)
-        return {"message": "Settings updated successfully"}
+        with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+            raw_content = f.read()
+        
+        # Parse mit PyYAML für das Frontend-Logik-Objekt
+        # safe_load ist sicher und verarbeitet YAML korrekt
+        data = yaml.safe_load(raw_content)
+        
+        return {"data": data, "raw": raw_content}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"Fehler beim Laden der Settings: {str(e)}")
+
+# 2. POST: Speichert den Rohtext 1:1
+@router.post("/settings")
+def update_settings(payload: dict = Body(...)):
+    raw_content = payload.get("raw_content")
+    
+    if not raw_content:
+        raise HTTPException(status_code=400, detail="Kein Inhalt empfangen")
+
+    # Validierung: Prüfen, ob das YAML valide ist
+    try:
+        yaml.safe_load(raw_content)
+    except yaml.YAMLError as e:
+        raise HTTPException(status_code=400, detail=f"YAML-Syntax-Fehler: {str(e)}")
+    
+    # Speichern
+    with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+        f.write(raw_content)
+        
+    return {"status": "success"}
+    
+@router.get("/settings/defaults")
+def get_default_settings():
+    # Lädt einfach die Datei und gibt sie zurück, ohne etwas zu schreiben
+    return {"data": load_config(SETTINGS_DEFAULT_FILE)}
 
 @router.get("/proposals/{part_id}")
 def get_proposals(part_id: int):
@@ -130,6 +193,22 @@ def feature_importance_route(model_type: str = "scout", part_id: int = 1):
     if not importance:
         raise HTTPException(status_code=400, detail="Modell nicht gefunden")
     return importance
+
+@router.get("/analysis_data")
+def analysis_data_route(feature_name: str, model_type: str = "scout", part_id: int = 1):
+    
+    # 1. Get the background data
+    X_background = ai._get_background_data(model_type, part_id)
+    
+    # 2. Call the traffic controller that selects ALE or Categorical logic
+    # This now handles the branching logic internally
+    data = ai.get_analysis_data(X_background, feature_name, model_type, part_id)
+    
+    # 3. Standardized response
+    if not data:
+        raise HTTPException(status_code=404, detail="Analysis could not be generated.")
+        
+    return data
 
 @router.get("/confusion_matrix")
 def confusion_route(model_type: str = "scout", part_id: int = 1):
@@ -147,12 +226,31 @@ def confusion_route(model_type: str = "scout", part_id: int = 1):
         "matrix": matrix
     }
 
-@router.get("/settings", response_model=Settings)
-def get_settings():
-    if not os.path.exists(SETTINGS_FILE):
-        return {"default_order_quantity": 1000}
-    with open(SETTINGS_FILE, "r") as f:
-        return json.load(f)
+@router.post("/settings/reset")
+def reset_settings():
+    try:
+        if not os.path.exists(SETTINGS_DEFAULT_FILE):
+            raise HTTPException(status_code=404, detail="Default settings file not found")
+        
+        # 1. Datei kopieren
+        shutil.copy2(SETTINGS_DEFAULT_FILE, SETTINGS_FILE)
+        
+        # 2. Rohtext einlesen
+        with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+            raw_content = f.read()
+            
+        # 3. Logik-Daten für die App via yaml.safe_load laden
+        data = yaml.safe_load(raw_content)
+            
+        # 4. Beides zurückgeben: Das Objekt für die App-Logik und den Rohtext für den Editor
+        return {
+            "status": "reset", 
+            "data": data,
+            "raw": raw_content  # WICHTIG: Damit der Editor nach dem Reset wieder Kommentare hat
+        }
+    
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Fehler beim Zurücksetzen: {str(e)}")
 
 @router.get("/sample_data")
 def sample_data_route(model_type: str = "scout"):
@@ -165,9 +263,12 @@ def sample_data_route(model_type: str = "scout"):
         if model_type == "scout":
             # --- WICHTIG: Erst transformieren, dann Spalten wählen ---
             df_prepared = ai._prepare_scout_features(df_all)
+
+            cols = list(ai.scout_features) + ['part_id', 'part_name']
+            valid_cols = [c for c in cols if c in df_prepared.columns]
             
             # Jetzt existiert 'tech_stack_score' im DataFrame
-            sample_row = df_prepared[list(ai.scout_features) + ['part_id']].sample(1).iloc[0]
+            sample_row = df_prepared[valid_cols].sample(1).iloc[0]
             return sample_row.to_dict()
 
         elif model_type == "judge":
@@ -185,5 +286,42 @@ def sample_data_route(model_type: str = "scout"):
             # daher sollte das hier (wie du es hattest) funktionieren.
             return ai._calculate_judge_features(chain_df)
 
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    
+@router.get("/gpi_data")
+def get_gpi_data():
+    """
+    Liest das GPI CSV ein und gibt ein Mapping {CountryName: {score, rank}} zurück.
+    Optimiert für die Frontend-Nutzung zur Risikokartierung.
+    """
+    csv_file = "global_peace_index_2023.csv"
+    
+    if not os.path.exists(csv_file):
+        raise HTTPException(status_code=404, detail="GPI CSV Datei nicht gefunden")
+    
+    try:
+        df = pd.read_csv(csv_file, usecols=['Country', 'Overall Scores', 'iso3c'])
+        # Mapping der Namen, falls nötig (z.B. CSV vs GeoJSON)
+        name_mapping = {
+            "United States of America": "United States",
+            "Czech Republic": "Czechia",
+            "Bosnia and Herzegovina": "Bosnia and Herz.",
+            "Dominican Republic": "Dominican Rep.",
+            "Central African Republic": "Central African Rep."
+        }
+        
+        gpi_results = {}
+        # Spalten sind 'Country', 'Overall Scores'
+        for _, row in df.iterrows():
+            raw_name = row['Country']
+            clean_name = name_mapping.get(raw_name, raw_name)
+            
+            gpi_results[clean_name] = {
+                "score": float(row['Overall Scores']),
+                "iso3c": row['iso3c']
+            }
+            
+        return gpi_results
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
