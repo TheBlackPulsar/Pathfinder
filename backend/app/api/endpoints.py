@@ -79,7 +79,7 @@ def shap_route(data: dict, model_type: str = "scout", part_id: int = 1): # part_
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-@router.post("/explainlocal") # Umbenannt von /anchors
+@router.post("/explainlocal")
 def local_explanation_route(data: dict, model_type: str = "scout", part_id: int = 1):
     try:
         input_df = pd.DataFrame([data])
@@ -99,24 +99,36 @@ def local_explanation_route(data: dict, model_type: str = "scout", part_id: int 
         raise HTTPException(status_code=500, detail=str(e))
     
 def get_stable_top_5(p_id, df, ai_model, quantity=None):
+    """
+    Berechnet die besten 5 Lieferanten basierend auf Compliance-Filterung,
+    effektiven Kosten und dem KI-Scout-Score.
+    """
+    # 1. Datenbasis für das Teil isolieren
     part_df = df[df['part_id'] == p_id].copy()
-    if part_df.empty: return []
+    if part_df.empty: 
+        return []
 
-    # Falls keine Menge übergeben wurde, hol sie aus den Settings
+    # 2. DER TÜRSTEHER: Compliance-Filter
+    # Entfernt alle Lieferanten, die laut is_compliant(row) False zurückgeben
+    part_df = part_df[part_df.apply(ai_model.is_compliant, axis=1)]
+    
+    if part_df.empty:
+        return [] # Wenn niemand die Regeln erfüllt, gibt es keine Vorschläge
+
+    # 3. Mengenermittlung
     if quantity is None:
         quantity = ai_model._get_quantity_for_part(p_id)
 
-    # NEU: Berechne effektive Kosten für JEDEN Lieferanten in der Liste
-    # Wir nutzen die bereits existierende Logik der Engine
+    # 4. Berechnung der effektiven Kosten für die verbleibenden Kandidaten
     eff_costs = []
     for _, row in part_df.iterrows():
-        # Wir berechnen die Kosten für diesen einen Lieferanten
+        # Wir übergeben die Zeile als DataFrame-Kopie für die Kostenberechnung
         c = ai_model._calculate_effective_costs(pd.DataFrame([row]), order_quantity=quantity)
         eff_costs.append(c)
     
     part_df['effective_total_cost'] = eff_costs
 
-    # Scout-Score wie bisher berechnen
+    # 5. Scout-Score Berechnung (nur für die complianten Kandidaten)
     part_df_prepared = ai_model._prepare_scout_features(part_df)
     model = ai_model.scout_models.get(int(p_id))
     
@@ -126,7 +138,7 @@ def get_stable_top_5(p_id, df, ai_model, quantity=None):
     else:
         part_df['scout_score'] = 0.0
     
-    # JETZT: Sortiere nach Scout-Score (Risiko) UND den effektiven Kosten
+    # 6. Sortierung: Erst nach Scout-Score (Qualität), dann nach Kosten
     return part_df.sort_values(
         by=['scout_score', 'effective_total_cost'], 
         ascending=[False, True]

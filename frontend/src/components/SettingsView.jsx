@@ -189,7 +189,7 @@ const SettingsView = ({
             </div>
 
             {/* BUTTONS */}
-            <div className="flex gap-2">
+            <div className="flex gap-2 mt-2">
               {wizardStep > 0 && (
                 <button
                   onClick={() => setWizardStep(prev => prev - 1)}

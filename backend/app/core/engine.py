@@ -9,7 +9,6 @@ import shap
 from sklearn.metrics import confusion_matrix
 from sklearn.model_selection import train_test_split, cross_val_score
 from sklearn.tree import DecisionTreeRegressor, export_text
-import re
 import yaml
 from alibi.explainers import AnchorTabular, ALE
 import lightgbm as lgb
@@ -219,11 +218,13 @@ class SupplyChainAI:
         return f"{len(unique_parts)} Scout-Modelle & Judge erfolgreich trainiert."
 
     def _prepare_scout_features(self, df):
-        """Konvertiert tech_stack Strings in numerische Scores basierend auf dem Generator"""
+        """
+        Konvertiert tech_stack Strings in Scores und integriert Compliance als Feature.
+        """
+
         df_ready = df.copy()
         
-        # Mapping basierend auf deinen Generator-Optionen
-        # Wir geben Modern_Cloud den höchsten Score, Legacy_Excel den niedrigsten
+        # 1. Tech-Stack Mapping
         stack_mapping = {
             "Modern_Cloud": 1.0,
             "SAP": 0.8,
@@ -231,15 +232,19 @@ class SupplyChainAI:
             "Legacy_Excel": 0.2
         }
         
-        # Falls die Spalte 'tech_stack_score' noch fehlt, erstellen wir sie
         if 'tech_stack_score' not in df_ready.columns:
             if 'tech_stack' in df_ready.columns:
-                # Umwandlung der Strings in Floats, Standardwert 0.5 falls unbekannt
                 df_ready['tech_stack_score'] = df_ready['tech_stack'].map(stack_mapping).fillna(0.5)
             else:
-                # Sicherheitsnetz: Falls gar kein tech_stack da ist
                 df_ready['tech_stack_score'] = 0.5
-                
+        
+        # 2. Compliance als explizites Feature integrieren
+        # Das Modell sieht so direkt: 'Ist dieser Lieferant regelkonform?'
+        # Wir nutzen .apply mit axis=1, um die is_compliant Logik auf jede Zeile anzuwenden
+        df_ready['is_compliant_int'] = df_ready.apply(
+            lambda row: 1.0 if self.is_compliant(row) else 0.0, axis=1
+        )
+        
         return df_ready
 
     def _generate_expert_dataset(self, df_full, iterations):
@@ -377,7 +382,12 @@ class SupplyChainAI:
         return features
 
     def _get_effective_rules(self, part_id):
-        """Lädt Regeln mit optionalem Strict-Override Mechanismus."""
+        """
+        Lädt Regeln mit striktem Override-Mechanismus:
+        - strict_override = True: Globale Regeln gelten für alle (lokale werden ignoriert).
+        - strict_override = False: Spezifische Regeln überschreiben globale Regeln komplett.
+        """
+
         try:
             if not os.path.exists(self.settings_path):
                 return {}
@@ -394,57 +404,55 @@ class SupplyChainAI:
             # Hole spezifische Regeln für diesen Part
             part_specific = rules.get("part_specific", {}).get(str(part_id), {}).copy()
             
-            # Prüfe, ob spezifische Regeln alles überschreiben dürfen
+            # Prüfe das Flag aus den globalen Regeln
             strict_override = global_rules.get("strict_override", False)
 
             if strict_override:
-                # Verhalten: Alles wird starr überschrieben
+                # Verhalten: Global ist Gesetz. Lokale Anpassungen werden ignoriert.
+                return global_rules
+            else:
+                # Verhalten: Part-spezifisch überschreibt alles.
+                # Wir starten mit Global und überschreiben mit den spezifischen Werten.
                 effective = global_rules.copy()
                 effective.update(part_specific)
-            else:
-                # Verhalten: Global ist gesetzt, spezifische Regeln dürfen nur verschärfen
-                effective = global_rules.copy()
-                for key, val in part_specific.items():
-                    # Wir schützen max_country_risk und andere Limits davor, 
-                    # durch lockere lokale Werte (wie 1.0) ausgehebelt zu werden
-                    if key in ['max_country_risk', 'min_reliability', 'max_co2', 'max_lead_time']:
-                        # Bei Risiken/LeadTime wollen wir das strengere Limit (min/max Logik)
-                        if key == 'max_country_risk':
-                            effective[key] = min(global_rules.get(key, 1.0), val)
-                        elif key == 'max_lead_time':
-                            effective[key] = min(global_rules.get(key, 999), val)
-                        # ... weitere Logik nach Bedarf
-                    else:
-                        effective[key] = val
-            
-            return effective
-            
+                return effective
+                
         except Exception as e:
             print(f"Fehler beim Laden der Regeln für Part {part_id}: {e}")
             return {}
 
     def is_compliant(self, row):
-        """Prüft, ob eine Zeile die definierten Compliance-Regeln einhält."""
-        rules = self._get_effective_rules(row.get('part_id'))
+        """Prüft Compliance, kompatibel mit Series und Dict."""
         
-        # Falls keine Regeln definiert sind, erlauben wir es (Default=True)
-        if not rules:
+        # Sicherer Zugriff: Wenn es eine Series ist, row['key'] funktioniert.
+        # Wenn es ein dict ist, row['key'] funktioniert auch.
+        try:
+            p_id = row['part_id']
+            rules = self._get_effective_rules(p_id)
+            
+            if not rules:
+                return True
+            
+            # Wir greifen direkt über die Keys zu, da diese in beiden Typen existieren
+            if float(row['country_risk']) > rules.get('max_country_risk', 1.0):
+                return False
+            if float(row['reliability']) < rules.get('min_reliability', 0):
+                return False
+            if float(row['co2_per_unit']) > rules.get('max_co2', 999999.0):
+                return False
+                
+            required_norms = rules.get('required_norms', [])
+            if required_norms and row['norm_system'] not in required_norms:
+                return False
+                
             return True
             
-        # Logik-Check
-        if row.get('country_risk', 0) > rules.get('max_country_risk', 1.0):
+        except KeyError as e:
+            print(f"DEBUG: Spalte {e} fehlt in {type(row)}")
+            return False # Oder True, je nachdem ob unbekannte Daten erlaubt sein sollen
+        except Exception as e:
+            print(f"DEBUG: Fehler bei Compliance-Check: {e}")
             return False
-        if row.get('reliability', 1) < rules.get('min_reliability', 0):
-            return False
-        if row.get('co2_per_unit', 0) > rules.get('max_co2', 999999.0):
-            return False
-            
-        # Beispiel für Listen-Prüfung (Norms)
-        required_norms = rules.get('required_norms', [])
-        if required_norms and row.get('norm_system') not in required_norms:
-            return False
-            
-        return True
 
     # --- 3. CORE LOGIC (Scout, Judge, Optimize) ---
     def predict_scout(self, df_instance):
@@ -478,26 +486,6 @@ class SupplyChainAI:
             final_scores.append(float(prob * modifier))
             
         return np.array(final_scores)
-
-    def scout(self, part_id, df_all):
-        # 1. Alle Lieferanten für dieses Teil holen
-        alternatives_df = df_all[df_all['part_id'] == part_id].copy()
-        
-        # 2. HARTER FILTER: Nur die, die die Compliance-Regeln einhalten!
-        # Dies entfernt alle Regelbrecher KOMPLETT aus der Liste
-        compliant_df = alternatives_df[alternatives_df.apply(self.is_compliant, axis=1)]
-        
-        if compliant_df.empty:
-            return [] # Keine validen Lieferanten gefunden
-        
-        # 3. Scoren nur für die verbleibenden, sauberen Lieferanten
-        scores = self.predict_scout(compliant_df)
-        compliant_df['scout_score'] = scores
-        
-        # 4. Erst jetzt sortieren und die Top 5 nehmen
-        top_proposals = compliant_df.sort_values(by='scout_score', ascending=False).head(5)
-        
-        return top_proposals.to_dict(orient='records')
 
     def evaluate(self, suppliers_list, order_quantity=None):
         """
@@ -740,7 +728,6 @@ class SupplyChainAI:
         predictor = self._get_predictor_for_ale(model_type, part_id)
         
         # 2. Initialize ALE
-        from alibi.explainers import ALE
         ale = ALE(predictor=predictor, feature_names=features)
         
         # 3. Explain
@@ -776,62 +763,71 @@ class SupplyChainAI:
     def get_shap_values(self, input_df, model_type="scout", part_id=1):
         """Erklärt eine spezifische Entscheidung (Scout oder Judge) mittels SHAP"""
         
-        # 1. Das richtige Modell und die Features wählen
+        # 1. Modell und Features wählen
         if model_type == "scout":
-            # Wir holen den Spezial-Scout für dieses Teil
             model = self.scout_models.get(int(part_id))
             features = self.scout_features
+            # WICHTIG: Daten transformieren (tech_stack -> tech_stack_score)
+            input_df = self._prepare_scout_features(input_df.copy())
         else:
-            # Globaler Judge
             model = self.judge_model
             features = self.judge_features
         
         if model is None: 
             return {"error": f"Modell für {model_type} (ID {part_id}) nicht geladen"}
 
-        # 2. Daten vorbereiten
-        # Wir stellen sicher, dass nur die relevanten Spalten als float übergeben werden
+        # 2. Feature-Alignment: Sicherstellen, dass alle Features existieren
+        # Falls Features im Input fehlen, füllen wir sie mit 0.0 auf, 
+        # um den KeyError zu verhindern und die SHAP-Berechnung stabil zu halten.
+        for f in features:
+            if f not in input_df.columns:
+                input_df[f] = 0.0 
+
+        # 3. Nur die relevanten Features für das Modell extrahieren und konvertieren
         try:
             X_numeric = input_df[features].astype(float)
-        except KeyError as e:
-            return {"error": f"Fehlende Features im Input: {str(e)}"}
+        except Exception as e:
+            return {"error": f"Datenkonvertierung fehlgeschlagen: {str(e)}"}
 
-        # 3. SHAP TreeExplainer initialisieren
-        # TreeExplainer ist optimiert für RandomForest/XGBoost
+        # 4. SHAP TreeExplainer initialisieren
+        # TreeExplainer ist hochgradig optimiert für Random Forests und LightGBM
         explainer = shap.TreeExplainer(model)
         
-        # Berechne SHAP-Werte (Beitrag jedes Features zum Ergebnis)
-        # Wir deaktivieren check_additivity für Performance bei Einzelabfragen
+        # Berechne SHAP-Werte
+        # check_additivity=False ist wichtig, um bei Rundungsfehlern in Ensembles nicht zu crashen
         shap_values = explainer.shap_values(X_numeric, check_additivity=False)
         
-        # 4. SHAP-Format-Handling (Abhängig von der sklearn Version)
-        # Wir wollen immer den Beitrag zur "Positiv-Klasse" (Index 1)
+        # 5. SHAP-Format-Handling (Output-Struktur variiert je nach Modelltyp)
         if isinstance(shap_values, list):
-            # Klassischer RandomForest Output (Liste von Arrays)
+            # RandomForestClassifier Output (Liste von Arrays)
             actual_values = shap_values[1][0]
         elif len(shap_values.shape) == 3:
-            # Multi-Class Output Format
+            # Multi-Class Output (z.B. bei komplexeren Ensembles)
             actual_values = shap_values[0, :, 1]
         else:
-            # Single Output Format
+            # Single Output (Regression oder binäre Klassifikation)
             actual_values = shap_values[0]
 
-        # 5. Basis-Wert (Der Durchschnitts-Score des Modells)
+        # 6. Basis-Wert (Der Durchschnitts-Score des Modells aus dem Training)
         base_val = explainer.expected_value
         if isinstance(base_val, (list, np.ndarray)) and len(base_val) > 1:
             base_val = base_val[1]
 
+        # Rückgabe der Daten in einem für den Frontend-SHAP-Plot nutzbaren Format
         return {
             "base_value": float(base_val),
-            "shap_values": [float(v) for v in actual_values.tolist()], # Sicherstellen, dass alles float ist
+            "shap_values": [float(v) for v in actual_values.tolist()],
             "feature_names": features,
-            "prediction_value": float(base_val + sum(actual_values)) # Der finale Score (zur Kontrolle)
+            "prediction_value": float(base_val + sum(actual_values))
         }
 
     def get_local_sensitivity_tree(self, input_df, model_type="scout", part_id=1):
-        """Erstellt ein lokales Surrogat-Modell und markiert den Pfad des Samples"""
+        """Erstellt ein lokales Surrogat-Modell und markiert den Pfad des Samples."""
         
-        # 1. Modell und Features wählen (unverändert)
+        # 1. Vorbereitung & Features identifizieren
+        # Wir stellen sicher, dass die Daten das korrekte Format für das Modell haben
+        input_df = self._prepare_scout_features(input_df.copy())
+        
         if model_type == "scout":
             model = self.scout_models.get(int(part_id))
             features = self.scout_features
@@ -839,64 +835,57 @@ class SupplyChainAI:
             model = self.judge_model
             features = self.judge_features
         
-        if model is None: return {"error": f"Modell {model_type} (ID {part_id}) nicht geladen"}
+        if model is None: 
+            return {"error": f"Modell {model_type} (ID {part_id}) nicht geladen"}
 
         # 2. Daten vorbereiten & Perturbation
-        # Das Original-Sample als Basis
-        instance = input_df[features].values.astype(float).reshape(1, -1)
+        # Wir nutzen das vorbereitete DataFrame für die Extraktion der Werte
+        instance_values = input_df[features].values.astype(float).reshape(1, -1)
         
         # 1000 Varianten erzeugen
-        noise = np.random.normal(0, 0.15, (1000, len(features))) * instance
-        perturbed_data = np.clip(instance + noise, 0, None)
+        noise = np.random.normal(0, 0.15, (1000, len(features))) * instance_values
+        perturbed_data = np.clip(instance_values + noise, 0, None)
         perturbed_df = pd.DataFrame(perturbed_data, columns=features)
         
+        # Scout-spezifische Logik (part_id muss für predict_scout/Compliance vorhanden sein)
         if model_type == "scout":
             perturbed_df['part_id'] = int(part_id)
+            # Nutzung deiner internen predict_scout Methode
             predictions = self.predict_scout(perturbed_df)
         else:
-            predictions = model.predict_proba(perturbed_df)[:, 1] if hasattr(model, "predict_proba") else model.predict(perturbed_df)
+            # Judge verwendet standardmäßig predict_proba/predict
+            if hasattr(model, "predict_proba"):
+                predictions = model.predict_proba(perturbed_df)[:, 1]
+            else:
+                predictions = model.predict(perturbed_df)
 
         # 3. Den Surrogat-Baum trainieren
         surrogate_tree = DecisionTreeRegressor(max_depth=3, random_state=42)
         surrogate_tree.fit(perturbed_data, predictions)
         
-        # --- NEU: VALIDIERUNG (Fidelity Score) ---
-        # Wie gut erklärt der Baum den Random Forest an dieser Stelle?
         fidelity_r2 = surrogate_tree.score(perturbed_data, predictions)
 
-        if fidelity_r2 < 0.5:
-            print(f"Niedrige Fidelity (R2 = {fidelity_r2:.4f})")
-
-        # --- NEU: PATH HIGHLIGHTING ---
-        # Wir finden heraus, welche Knoten die 'instance' (das Original) durchläuft
-        node_indicator = surrogate_tree.decision_path(instance)
-        leaf_id = surrogate_tree.apply(instance)[0]
-        # IDs der durchlaufenen Knoten
+        # 4. PATH HIGHLIGHTING (Pfad für das Original-Sample)
+        node_indicator = surrogate_tree.decision_path(instance_values)
         node_index = node_indicator.indices[node_indicator.indptr[0]:node_indicator.indptr[1]]
 
-        # Pfad-Logik in Textform extrahieren
         active_path_rules = []
         for node_id in node_index:
-            # Wenn es kein Blatt ist, gibt es eine Entscheidungskante
             if surrogate_tree.tree_.children_left[node_id] != -1:
                 feat_idx = surrogate_tree.tree_.feature[node_id]
                 threshold = surrogate_tree.tree_.threshold[node_id]
                 feat_name = features[feat_idx]
-                val = instance[0, feat_idx]
-                
+                val = instance_values[0, feat_idx]
                 direction = "≤" if val <= threshold else ">"
                 active_path_rules.append(f"{feat_name} ({val:.2f}) {direction} {threshold:.2f}")
 
-        # 4. Regeln extrahieren (für die komplette Baum-Visualisierung)
+        # 5. Regeln & Metriken
         tree_rules = export_text(surrogate_tree, feature_names=list(features))
         rules_list = [line.strip() for line in tree_rules.split('\n') if len(line.strip()) > 0]
 
-        # 5. Aktuellen Status (Prediction) ermitteln
+        # Prediction des Original-Samples für das Ergebnis
         if model_type == "scout":
-            temp_df = input_df[features].copy()
-            temp_df['part_id'] = int(part_id)
-            current_prob = self.predict_scout(temp_df)
-            current_prob = current_prob[0]
+            current_prob = self.predict_scout(input_df.iloc[[0]])[0]
         else:
             current_prob = model.predict_proba(input_df[features])[0][1] if hasattr(model, "predict_proba") else model.predict(input_df[features])[0]
 
@@ -905,7 +894,76 @@ class SupplyChainAI:
             "fidelity_r2": round(float(fidelity_r2), 4),
             "active_path": active_path_rules,
             "current_prediction": round(float(current_prob), 4),
-            "surrogate_prediction": round(float(surrogate_tree.predict(instance)[0]), 4),
+            "surrogate_prediction": round(float(surrogate_tree.predict(instance_values)[0]), 4),
             "part_id": part_id,
             "status": "trustworthy" if fidelity_r2 > 0.7 else "unstable"
+        }
+    
+    def get_anchor_explanation(self, input_df, model_type="scout", part_id=1):
+        
+        # Selecting model and features
+        if model_type == "scout":
+            model_obj = self.scout_models.get(int(part_id))
+            features = self.scout_features
+        else:
+            model_obj = self.judge_model
+            features = self.judge_features
+
+        # alibi predict functiion
+        def predict_fn(x):
+            df_temp = pd.DataFrame(x, columns=features)
+            if model_type == "scout":
+                df_temp['part_id'] = int(part_id)
+                preds, _ = self.predict_scout(df_temp)
+                return (preds > 0.90).astype(int)
+            else:
+                return model_obj.predict(df_temp)
+
+        # alibi anchor explainer
+        explainer = AnchorTabular(predict_fn, features)
+        
+        # background sample
+        bg_data = self._get_background_data()
+        
+        if bg_data is not None:
+            explainer.fit(bg_data[features].values)
+        else:
+            noise = np.random.normal(0, 0.1, (500, len(features)))
+            synthetic_bg = input_df[features].values + noise
+            explainer.fit(synthetic_bg) 
+
+        # generate explanation
+        instance = input_df[features].values[0].reshape(1, -1)
+        explanation = explainer.explain(instance, threshold=0.95)
+        
+        # mapping for frontend
+        
+        prec_val = float(explanation.precision)
+        
+        anchors = explanation.anchor
+        logic_tree = [f"Anchor Rule (Precision: {prec_val:.2f}):"]
+        logic_tree.extend([f"IF {rule}" for rule in anchors])
+
+        # critical_thresholds
+        critical_thresholds = []
+        if prec_val < 0.90:
+            critical_thresholds.append(
+                f"Current prediction is unstable. Precision {prec_val*100:.1f}%"
+            )
+        
+        if model_type == "scout":
+            temp_df = input_df[features].copy()
+            temp_df['part_id'] = int(part_id)
+            current_prob, _ = self.predict_scout(temp_df)
+            current_prob = float(current_prob[0])
+        else:
+            raw_prob = model_obj.predict_proba(input_df[features])[0][1] if hasattr(model_obj, "predict_proba") else model_obj.predict(input_df[features])[0]
+            current_prob = float(raw_prob)
+
+        return {
+            "logic_tree": logic_tree,
+            "critical_thresholds": critical_thresholds,
+            "confidence_score": round(current_prob, 4),
+            "is_robust": bool(prec_val > 0.90),
+            "part_id": int(part_id)
         }

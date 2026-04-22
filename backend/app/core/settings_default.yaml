@@ -12,7 +12,7 @@ inventory_settings:
 compliance_rules:
   global:
 
-    strict_override: false    # Default false
+    strict_override: true    # Default true
     
     max_country_risk: 1.0     # Default 1.0
     min_reliability: 0.0      # Default 0.0
