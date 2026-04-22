@@ -5,7 +5,6 @@ import {
 } from 'lucide-react';
 import jsyaml from 'js-yaml';
 
-// IMPORT DER EXTERNEN KOMPONENTEN
 import ModelInsightsView from './components/ModelInsightsView';
 import DecisionLogicView from './components/DecisionLogicView';
 import SettingsView from './components/SettingsView';
@@ -13,7 +12,6 @@ import LocalizationView from './components/LocalizationView';
 
 const API_BASE = "http://localhost:8000/api/v1";
 
-// --- Hilfskomponente für Datenzeilen ---
 const DataRow = ({ label, value, highlight = false, expertOnly = false }) => (
   <div className={`flex justify-between items-center border-b border-white/5 py-1 last:border-0 ${expertOnly ? 'bg-blue-500/5 px-1 rounded my-0.5' : ''}`}>
     <span className="text-[9px] text-slate-500 uppercase font-bold tracking-tight">
@@ -26,13 +24,11 @@ const DataRow = ({ label, value, highlight = false, expertOnly = false }) => (
 );
 
 const App = () => {
-  // --- UI & Navigation States ---
   const [activeTab, setActiveTab] = useState('dashboard');
   const [isExpertMode, setIsExpertMode] = useState(true);
   const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
   const [expandedSuppliers, setExpandedSuppliers] = useState([]);
   
-  // --- Data States ---
   const [data, setData] = useState({}); 
   const [aiChoice, setAiChoice] = useState({}); 
   const [userSelection, setUserSelection] = useState({}); 
@@ -51,11 +47,9 @@ const App = () => {
   const [config, setConfig] = useState(null);
   const [settings, setSettings] = useState(null);
   
-  // --- Visual States (Paths) ---
   const [coords, setCoords] = useState({});
   const cardRefs = useRef({});
 
-  // --- Navigation Configuration ---
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} />, minLevel: 'user' },
     { id: 'localization', label: 'Localization', icon: <MapPin size={20} />, minLevel: 'user' },
@@ -66,7 +60,6 @@ const App = () => {
 
   const visibleNavItems = navItems.filter(item => item.minLevel === 'user' || isExpertMode);
 
-  // --- Logik: Data Fetching & API ---
   const initDashboard = async () => {
     setIsLoading(true);
     try {
@@ -108,10 +101,9 @@ const App = () => {
     const res = await fetch(`${API_BASE}/settings`);
     const result = await res.json();
     
-    // 1. Logik-Daten für die App
     setSettings(result.data); 
     
-    // 2. RAW-Inhalt direkt in den Editor (BEHÄLT KOMMENTARE!)
+    // Keep raw YAML in the editor to avoid losing user formatting on save-roundtrips.
     setComplianceYaml(result.raw); 
   };
 
@@ -154,7 +146,7 @@ const App = () => {
     const result = await res.json();
     
     setSettings(result.data);
-    setComplianceYaml(result.raw); // Hier setzt du jetzt das Rohtext-Feld!
+    setComplianceYaml(result.raw);
     setIsValidYaml(true);
   };
 
@@ -165,7 +157,7 @@ const App = () => {
       const result = await res.json();
       if (result.status === "success") {
         alert("Training erfolgreich abgeschlossen: " + result.message);
-        await initDashboard(); // Dashboard aktualisieren, falls sich Modell-Outputs geändert haben
+        await initDashboard();
       }
     } catch (err) {
       console.error("Training failed:", err);
@@ -182,6 +174,7 @@ const App = () => {
         const selectedName = selection[pId];
         return data[pId]?.find(s => s.supplier_name === selectedName);
       }).filter(Boolean);
+      // Missing rows can occur during async refresh; evaluate should run with the valid subset instead of hard-failing.
 
       const res = await fetch(`${API_BASE}/evaluate`, {
         method: 'POST',
@@ -201,19 +194,18 @@ const App = () => {
   const handleConfigChange = (newVal) => {
     setComplianceYaml(newVal);
     try {
-      jsyaml.load(newVal); // Validierung mit dem YAML-Parser
+      jsyaml.load(newVal);
       setIsValidYaml(true);
     } catch (e) {
-      setIsValidYaml(false); // Validierungsfehler für das UI
+      setIsValidYaml(false);
     }
   };
 
-  // --- Speichern-Logik (Backend-Anbindung) ---
   const handleSave = async (isExpertUpdate = false) => {
     setIsSaving(true);
     try {
       const currentConfig = jsyaml.load(complianceYaml);
-      // Mengen aus dem State injizieren
+      // Part quantities are managed outside free-form YAML editing to prevent accidental deletion of operational defaults.
       currentConfig.inventory_settings.part_specific_quantities = settings.inventory_settings.part_specific_quantities;
       const updatedYaml = jsyaml.dump(currentConfig);
       
@@ -225,13 +217,11 @@ const App = () => {
 
       if (!res.ok) throw new Error(await res.text());
       
-      // LOGIK-WEICHE:
       if (isExpertUpdate) {
-        // Bei Compliance-Änderung: Modell muss neu lernen
+        // Rule changes alter model semantics, so cached predictions are invalid until retraining.
         await handleTrainModel(); 
       } else {
-        // Bei reiner Mengenänderung: Einfach nur Dashboard neu berechnen
-        // Wir rufen initDashboard auf, um die neuen Synergien zu ziehen
+        // Quantity-only changes affect optimization inputs but not model parameters.
         await initDashboard();
       }
       
@@ -244,7 +234,6 @@ const App = () => {
     }
   };
 
-  // --- Logik: Path Drawing ---
   const updateCoords = () => {
     const newCoords = {};
     Object.keys(cardRefs.current).forEach(key => {
@@ -265,6 +254,7 @@ const App = () => {
    }, []);
 
   useEffect(() => {
+    // Delay coordinate capture until cards finish rendering/transitioning; immediate reads produce broken path lines.
     const timer = setTimeout(updateCoords, 450);
     window.addEventListener('resize', updateCoords);
     return () => {
@@ -290,11 +280,9 @@ const App = () => {
     );
   };
 
-  // --- View: DASHBOARD ---
   const renderDashboardView = () => (
     <div className="animate-in fade-in duration-700">
       
-      {/* HEADER - Jetzt exakt identisch mit Settings/DecisionLogic aufgebaut */}
       <div className="sticky top-0 z-40 pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
         <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto min-h-20">
           <div className="space-y-1">
@@ -310,7 +298,6 @@ const App = () => {
           </div>
 
           <div className="flex gap-8 items-center">
-            {/* COST SECTION */}
             <div className="text-right px-6 border-r border-white/5">
               <span className="text-[8px] font-bold text-slate-600 uppercase block mb-1 tracking-widest">
                 Cost: User / AI
@@ -318,10 +305,10 @@ const App = () => {
               <div className="flex items-baseline gap-2">
                 <span className={`text-2xl font-mono ${
                   evaluation?.calculator?.total_cost < aiEvaluation?.calculator?.total_cost 
-                    ? 'text-emerald-400' // Günstiger -> Grün
+                    ? 'text-emerald-400'
                     : evaluation?.calculator?.total_cost > aiEvaluation?.calculator?.total_cost 
-                      ? 'text-amber-500' // Teurer -> Amber
-                      : 'text-slate-600'  // Gleich -> Neutral
+                      ? 'text-amber-500'
+                      : 'text-slate-600'
                 }`}>
                   {evaluation?.calculator?.total_cost?.toLocaleString()}€
                 </span>
@@ -332,7 +319,6 @@ const App = () => {
               </div>
             </div>
 
-            {/* STABILITY SECTION */}
             <div className="text-right">
               <span className="text-[8px] font-bold text-slate-600 uppercase block mb-1 tracking-widest">
                 Stability: User / AI
@@ -340,10 +326,10 @@ const App = () => {
               <div className="flex items-baseline gap-2">
                 <span className={`text-2xl font-mono ${
                   evaluation?.judge?.risk_score < aiEvaluation?.judge?.risk_score 
-                    ? 'text-emerald-400' // Weniger Risiko -> Grün
+                    ? 'text-emerald-400'
                     : evaluation?.judge?.risk_score > aiEvaluation?.judge?.risk_score 
-                      ? 'text-amber-500' // Mehr Risiko -> Amber
-                      : 'text-slate-600'  // Gleich -> Neutral
+                      ? 'text-amber-500'
+                      : 'text-slate-600'
                 }`}>
                   {((1 - (evaluation?.judge?.risk_score || 0)) * 100).toFixed(1)}%
                 </span>
@@ -480,7 +466,6 @@ const App = () => {
           {activeTab === 'analytics' && (<ModelInsightsView availablePartIds={Object.keys(data).map(Number).sort((a, b) => a - b)} />)}
           {activeTab === 'logic' && <DecisionLogicView judgeCandidates={data} />}
           
-          {/* SettingsView Aufruf mit Props */}
           {activeTab === 'settings' && settings && (
             <SettingsView
               data={data}

@@ -18,6 +18,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
 
   useEffect(() => {
     if (availablePartIds.length > 0 && !availablePartIds.includes(selectedPart)) {
+      // Prevent stale part selections when available models change after retraining/data refresh.
       setSelectedPart(availablePartIds[0]);
     }
   }, [availablePartIds, selectedPart]);
@@ -26,6 +27,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
     const fetchData = async () => {
       setIsLoading(true);
       try {
+        // Judge is global in the backend; only scout endpoints are partitioned by part_id.
         const partParam = level === 'scout' ? `&part_id=${selectedPart}` : '';
         const [impRes, cmRes] = await Promise.all([
             fetch(`${API_BASE}/feature_importance?model_type=${level}${partParam}`),
@@ -65,6 +67,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
     const [[tp, fp], [fn, tn]] = cmData.matrix;
     const total = tp + fp + fn + tn;
     const acc = (tp + tn) / total;
+    // Fallback to 0 avoids NaN cascades when a class is absent in sparse evaluation batches.
     const prec = tp / (tp + fp) || 0;
     const rec = tp / (tp + fn) || 0;
     const f1 = 2 * (prec * rec) / (prec + rec) || 0;
@@ -82,7 +85,6 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
   return (
     <div className="animate-in fade-in slide-in-from-bottom-4 duration-1000 relative">
       
-      {/* HEADER AREA */}
       <div className="sticky top-0 z-50 pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
         <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto min-h-20">
           
@@ -105,7 +107,6 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
               <ChevronDown size={14} className={`text-slate-500 transition-transform ${showModeSelector ? 'rotate-180 text-blue-400' : ''}`} />
             </button>
 
-            {/* FLYOUT MENÜ */}
             {showModeSelector && (
               <div className="absolute top-full mt-3 right-0 w-50 bg-slate-900 border border-white/10 shadow-2xl rounded-2xl p-2 z-60 flex flex-col gap-2 animate-in fade-in zoom-in-95 duration-200">
                 
@@ -118,7 +119,6 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
                   Judge
                 </button>
 
-                {/* SCOUT OPTION - Container für Hover-Flyout */}
                 <div className="relative group">
                   <button 
                     onMouseEnter={() => setLevel('scout')}
@@ -131,7 +131,6 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
                     <ChevronRight size={12} />
                   </button>
 
-                  {/* FLYOUT: Part Auswahl erscheint rechts */}
                   <div className="absolute left-full top-0 ml-2 w-48 bg-slate-900 border border-white/10 shadow-2xl rounded-2xl p-2 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-70">
                     <div className="text-[8px] font-black text-slate-600 uppercase tracking-widest mb-2 px-2">Select Part</div>
                     <div className="bg-slate-950 border border-white/5 rounded-xl p-1 max-h-60 overflow-y-auto custom-scrollbar">
@@ -162,7 +161,6 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
         </div>
       </div>
 
-      {/* CONTENT AREA (Bleibt unverändert) */}
       <div className={`grid grid-cols-1 lg:grid-cols-2 gap-10 mt-8 transition-all duration-500 ${isLoading ? 'opacity-30 grayscale blur-[1px]' : 'opacity-100'}`}>
         <div className="bg-slate-900/30 border border-white/5 p-10 rounded-[3rem] backdrop-blur-xl shadow-2xl flex flex-col h-[calc(100vh-220px)] relative overflow-hidden">
           <h3 className="text-xs font-bold text-slate-400 mb-10 flex items-center gap-3 uppercase tracking-widest">
@@ -196,6 +194,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
                     row.map((value, j) => {
                       const isCorrect = i === j;
                       const maxVal = Math.max(...cmData.matrix.flat());
+                      // Keep a visible baseline so low-frequency cells still communicate class coverage.
                       const intensity = 0.1 + (value / maxVal) * 0.7;
                       return (
                         <div key={`${i}-${j}`} className={`aspect-square rounded-3xl border flex flex-col items-center justify-center transition-all duration-700 relative overflow-hidden ${isCorrect ? 'border-emerald-500/20' : value > 0 ? 'border-red-500/20' : 'border-white/5 bg-slate-950/50'}`}>

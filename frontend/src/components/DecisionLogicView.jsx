@@ -8,8 +8,6 @@ import '@xyflow/react/dist/style.css';
 
 const API_BASE = "http://localhost:8000/api/v1";
 
-// --- CUSTOM NODES ---
-
 const RootNode = ({ data }) => (
   <div style={{ width: '280px', minHeight: '90px' }} className="flex flex-col justify-center px-6 bg-blue-600/20 border-2 border-blue-500/50 rounded-2xl shadow-[0_0_20px_rgba(59,130,246,0.15)] backdrop-blur-md">
     <div className="text-[20px] text-blue-400 uppercase font-black mb-1 tracking-widest text-center">Root Entry</div>
@@ -41,7 +39,7 @@ const OutcomeNode = ({ data }) => (
     className={`flex flex-col justify-center px-4 border-2 rounded-2xl transition-all duration-500
       ${data.isActive 
         ? 'bg-emerald-500/20 border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.3)]' 
-        : 'bg-slate-900/50 border-slate-700 opacity-30 grayscale'}`} // Verblasst & Graustufen wenn inaktiv
+        : 'bg-slate-900/50 border-slate-700 opacity-30 grayscale'}`}
   >
     <Handle type="target" position={Position.Left} className="opacity-0!" />
     <div className={`text-[18px] uppercase font-black mb-1 tracking-widest text-center ${data.isActive ? 'text-emerald-500' : 'text-slate-500'}`}>
@@ -68,7 +66,7 @@ const DecisionLogicView = ({ judgeCandidates }) => {
 
   const allCandidates = judgeCandidates ? Object.values(judgeCandidates).flat().slice(0, 25) : [];
 
-  // Whitelist Definition für Active Features
+  // Keep this list explicit to prevent leaking derived/internal fields into the diagnostic UI.
   const FEATURE_WHITELIST = [
     'part_name',
     'part_id', 
@@ -101,7 +99,7 @@ const { flowNodes, flowEdges } = useMemo(() => {
   const edges = [];
   const treeData = parseLogicTree(explainlocal?.logic_tree);
   
-  // Extrahiere den aktiven Pfad aus den neuen Backend-Daten
+  // Backend returns the decisive path separately; UI highlight must follow it, not local tree traversal guesses.
   const activePathRules = explainlocal?.active_path || [];
   const fidelity = explainlocal?.fidelity_r2 || 0;
 
@@ -115,7 +113,7 @@ const { flowNodes, flowEdges } = useMemo(() => {
     id: ROOT_ID,
     type: 'root',
     position: { x: 0, y: 0 },
-    data: { text: `Fidelity: ${(fidelity * 100).toFixed(1)}%` }, // Zeige Fidelity an der Root
+    data: { text: `Fidelity: ${(fidelity * 100).toFixed(1)}%` },
     draggable: false,
     selectable: false,
   });
@@ -123,10 +121,8 @@ const { flowNodes, flowEdges } = useMemo(() => {
   const NODE_SPACING = 120; 
 
 const traverse = (children, parentId, level, yOffset, parentIsActive = false) => {
-  // 1. Platzbedarf für dieses Level berechnen (basierend auf der Anzahl der Blätter)
   const totalLeavesInLevel = children.reduce((acc, child) => acc + countLeaves(child), 0);
   
-  // Startpunkt für das vertikale Zentrieren der Gruppe
   let currentY = yOffset - (totalLeavesInLevel * NODE_SPACING) / 2;
 
   children.forEach((node, index) => {
@@ -134,21 +130,15 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
     const currentPathId = `${parentId}-${level}-${index}`;
     const isOutcome = node.text.includes('value:');
     
-    // --- LOGIK FÜR DIE AKTIVIERUNG (HIGHLIGHTING) ---
-    // Prüfe, ob die Bedingung dieses Knotens im active_path des Backends steht
     const isConditionMet = activePathRules.some(rule => {
       const featureName = rule.split(' ')[0];
-      // Normalisierung: Backend liefert ≤, Baum-Text oft <=
+      // Normalize operator variants because tree text and backend rules use different symbols for the same split.
       const normalizedNodeText = node.text.replace('<=', '≤');
       return normalizedNodeText.includes(featureName) && 
              ((normalizedNodeText.includes('≤') && rule.includes('≤')) || 
               (normalizedNodeText.includes('>') && rule.includes('>')));
     });
 
-    // Ein Knoten ist aktiv, wenn:
-    // a) Es die Wurzel ist (Initialer Start)
-    // b) Er ein Split ist, der zutrifft UND der Pfad dorthin aktiv war
-    // c) Er ein Outcome ist UND der Pfad dorthin aktiv war
     let isActive = false;
     if (parentId === ROOT_ID) {
       isActive = isConditionMet;
@@ -158,43 +148,37 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
       isActive = parentIsActive && isConditionMet;
     }
 
-    // --- POSITIONIERUNG ---
     const nodeY = currentY + (leavesCount * NODE_SPACING) / 2;
 
-    // --- KNOTEN HINZUFÜGEN ---
     nodes.push({
       id: currentPathId,
       type: isOutcome ? 'outcome' : 'condition',
       position: { x: (level + 1) * 350, y: nodeY },
       data: { 
         text: node.text.replace('value:', '').replace(/[[]]/g, ''),
-        isActive: isActive // Reiche Status an die Custom Nodes (RootNode, ConditionNode, OutcomeNode) weiter
+        isActive: isActive
       },
       draggable: false,
       selectable: false,
     });
 
-    // --- KANTE HINZUFÜGEN ---
     edges.push({
       id: `e-${parentId}-${currentPathId}`,
       source: parentId,
       target: currentPathId,
       type: ConnectionLineType.SmoothStep,
-      animated: isActive, // Nur der aktive Pfad "fließt"
+      animated: isActive,
       style: { 
-        // Aktive Pfade: Blau (Split) oder Grün (Outcome). Inaktive Pfade: Dunkles Schiefergrau
         stroke: isActive ? (isOutcome ? '#10b981' : '#3b82f6') : '#1e293b', 
         strokeWidth: isActive ? 4 : 1.5,
-        opacity: isActive ? 1 : 0.2, // Nicht erreichte Pfade verblassen stark
+        opacity: isActive ? 1 : 0.2,
       },
     });
 
-    // --- REKURSION ---
     if (node.children.length > 0) {
       traverse(node.children, currentPathId, level + 1, nodeY, isActive);
     }
 
-    // Y-Offset für das nächste Geschwisterkind vorschieben
     currentY += leavesCount * NODE_SPACING;
   });
 };
@@ -211,6 +195,7 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
     try {
       setSample(inputData);
       const queryPath = `?model_type=${targetLevel}&part_id=${partId}`;
+      // Fetch both explanations together so SHAP bars and tree view stay synchronized to the same sample.
       const [shapRes, anchorRes] = await Promise.all([
         fetch(`${API_BASE}/shap_values${queryPath}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(inputData) }),
         fetch(`${API_BASE}/explainlocal${queryPath}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(inputData) })
@@ -235,7 +220,6 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
   return (
     <div className="animate-in fade-in slide-in-from-bottom-8 duration-1000">
       
-      {/* HEADER */}
       <div className="sticky top-0 z-40 pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
         <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto min-h-20">
           <h1 className="text-3xl font-black italic tracking-tighter uppercase leading-none text-white flex items-center gap-4">
@@ -246,7 +230,6 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
       </div>
       
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-8 mt-8">
-        {/* SIDEBAR */}
         <div className="lg:col-span-1 space-y-6">
           <div className="bg-slate-900/40 border border-white/5 rounded-[2.5rem] p-6 backdrop-blur-xl shadow-2xl">
             <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] mb-6 px-2 text-center">Diagnostic Target</h3>
@@ -269,7 +252,6 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
           </div>
         </div>
 
-        {/* MAIN CONTENT */}
         <div className="lg:col-span-3 space-y-8">
           {isLoading ? (
             <div className="h-[70vh] flex flex-col items-center justify-center bg-slate-900/20 rounded-[3rem] border border-white/5 border-dashed">
@@ -278,7 +260,6 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
             </div>
           ) : (
             <>
-              {/* FEATURE TILE */}
               <div className="bg-slate-900/40 border border-white/5 p-8 rounded-[2.5rem] backdrop-blur-xl shadow-xl">
                 <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-6 flex items-center gap-2"><Target size={14} className="text-blue-500" /> Input Features</h3>
                 <div className="grid grid-cols-4 gap-x-6 gap-y-2">
@@ -286,7 +267,6 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
                     .filter(([k]) => FEATURE_WHITELIST.includes(k))
                     .sort(([a], [b]) => (a === 'part_name' ? -1 : b === 'part_name' ? 1 : 0))
                     .map(([k, v]) => {
-                      // Falls das Feld die ID ist, nichts rendern
                       if (k === 'part_id') return null;
 
                       return (
@@ -304,7 +284,6 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
               </div>
 
 
-              {/* IMPACT SCORE */}
               <div className="bg-slate-900/40 border border-white/5 p-10 rounded-[3rem] backdrop-blur-xl relative overflow-hidden shadow-2xl">
                 <div className="flex justify-between items-start mb-12">
                   <h3 className="text-xs font-bold text-slate-400 flex items-center gap-3 uppercase tracking-widest"><Binary size={18} className="text-emerald-500" /> SHAP Waterfall Plot</h3>
@@ -315,6 +294,7 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
                   {shap?.feature_names.map((name, i) => {
                     const val = shap.shap_values[i];
                     const isPos = val > 0;
+                    // Lower bound avoids exploding bar widths when all SHAP effects are near zero.
                     const maxAbsVal = Math.max(...shap.shap_values.map(Math.abs), 0.1);
                     const widthPercent = (Math.abs(val) / maxAbsVal) * 35; 
                     return (
@@ -330,7 +310,6 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
                 </div>
               </div>
 
-              {/* TREE SECTION */}
               <div className="bg-slate-900/60 border border-white/10 rounded-[3rem] shadow-2xl overflow-hidden relative min-h-150">
                 <div className="absolute top-8 left-10 z-10 flex items-center gap-3">
                    <Network size={20} className="text-blue-400" />

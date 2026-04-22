@@ -9,32 +9,27 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
     current_dir = os.path.dirname(os.path.abspath(__file__))
     base_path = os.path.abspath(os.path.join(current_dir, "..", ".."))
 
-    # Path to Sourcefiles
     names_path = os.path.join(base_path, "supplier_name.csv")
     cities_path = os.path.join(base_path, "worldcities", "worldcities.csv")
     gpi_path = os.path.join(base_path, "global_peace_index_2023.csv")
     output_path = os.path.join(base_path, "supply_chain_data.csv")
 
-    # Materials
     part_names = ["screw", "case", "board", "seal", "fan"]
 
-    # Load data and import names
     if not all(os.path.exists(p) for p in [names_path, cities_path, gpi_path]):
         raise FileNotFoundError("Checke deine Pfade: Eine der CSV-Dateien fehlt!")
 
     with open(names_path, 'r', encoding='utf-8') as f:
         all_names = [line.strip() for line in f if line.strip() and line.strip().lower() != "supplier_name"]
 
-    # GPI to country risk mapping
     gpi_df = pd.read_csv(gpi_path)
     gpi_df['Country_Match'] = gpi_df['Country'].str.strip().str.lower()
     gpi_clean = gpi_df.groupby('Country_Match')['Overall Scores'].mean().reset_index()
     
-    # Special cases
+    # Some source rows contain implausible near-zero values; map them to a conservative high-risk score.
     gpi_clean.loc[gpi_clean['Overall Scores'] <= 0.1, 'Overall Scores'] = 5.0
     gpi_clean['country_risk'] = np.clip(np.round((gpi_clean['Overall Scores'] - 1) / 4, 4), 0, 1)
 
-    # City and country mapping
     cities_df = pd.read_csv(cities_path, usecols=['city', 'country', 'lat', 'lng'])
     country_mapping = {
         "united states": "united states of america", 
@@ -45,10 +40,8 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
     }
     cities_df['Country_Match'] = cities_df['country'].str.strip().str.lower().replace(country_mapping)
     
-    # Random coords sample
     coords_sample = cities_df.sample(n=total_rows, replace=True).reset_index(drop=True)
 
-    # Main generation loop
     weights = {'price': 0.3, 'reliability': 0.45, 'lead_time': 0.1, 'country_risk': 0.35}
     data = []
 
@@ -59,18 +52,17 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
         reliability = np.random.uniform(0.65, 0.99)
         lead_time = np.random.randint(3, 60)
         
-        # City/Country
         current_geo = coords_sample.iloc[i]
         country_match_val = current_geo['Country_Match']
         
-        # Risk-Match
         risk_row = gpi_clean[gpi_clean['Country_Match'] == country_match_val]
+        # Use a neutral fallback to avoid skewing synthetic data toward extreme risk when country matching fails.
         c_risk = risk_row['country_risk'].values[0] if not risk_row.empty else 0.275
         
+        # Correlate discounts with risk/reliability so generated samples reflect realistic pricing pressure.
         discount_percent = np.clip(0.05 + (c_risk * 0.1) - (reliability - 0.65) * 0.1 + np.random.uniform(-0.02, 0.05), 0.02, 0.15)
         discount_threshold = random.choice([500, 1000, 1500, 2500, 5000])
 
-        # Scores
         norm_score = (reliability * weights['reliability']) + \
                      ((1 - (price/1000)) * weights['price']) + \
                      ((1 - c_risk) * weights['country_risk']) + \
@@ -91,12 +83,12 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
             "country": current_geo['country'],
             "lat": current_geo['lat'],
             "lng": current_geo['lng'],
+            # Threshold is tuned to keep class balance usable for downstream model training.
             "is_good_supplier": 1 if norm_score > 0.48 else 0,
             "discount_threshold": discount_threshold,
             "discount_percent": round(discount_percent, 4)
         })
 
-    # Shuffle and save
     df = pd.DataFrame(data)
     df = df.sample(frac=1).reset_index(drop=True)
     df.to_csv(output_path, index=False, encoding='utf-8')

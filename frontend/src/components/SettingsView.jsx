@@ -46,10 +46,8 @@ const SettingsView = ({
   }, [currentPartId, data]);
 
   return (
-    /* Äußerer Container ohne pt-10, damit -mt-6 im Header greift */
     <div className="animate-in fade-in zoom-in-95 duration-1000">
       
-      {/* HEADER - Identisch mit DecisionLogicView aufgebaut */}
       <div className="animate-in fade-in duration-700">
         <div className="sticky top-0 z-40 pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
           <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto min-h-20">
@@ -63,11 +61,9 @@ const SettingsView = ({
         </div>
       </div>
 
-      {/* CONTENT GRID - max-w-6xl zentriert den Inhalt unter der Pille */}
       <div className="max-w-6xl mx-auto px-6 mt-8">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pb-20">
           
-          {/* DATA MANAGEMENT CARD */}
           <div className="bg-slate-900/40 p-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 backdrop-blur-md flex flex-col justify-between">
             <div>
               <div className="flex items-center gap-3 mb-4">
@@ -90,7 +86,6 @@ const SettingsView = ({
             </button>
           </div>
 
-          {/* CSV UPLOAD CARD */}
           <div className="bg-slate-900/40 p-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 backdrop-blur-md flex flex-col justify-between">
             <div>
               <div className="flex items-center gap-3 mb-4">
@@ -110,7 +105,6 @@ const SettingsView = ({
             </label>
           </div>
 
-          {/* KI TRAINING CARD */}
           <div className="bg-slate-900/40 p-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 backdrop-blur-md flex flex-col justify-between">
             <div>
               <div className="flex items-center gap-3 mb-4">
@@ -133,7 +127,6 @@ const SettingsView = ({
             </button>
           </div>
 
-          {/* ORDER QUANTITY CARD */}
           <div className="bg-slate-900/40 p-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 backdrop-blur-md flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between mb-4">
@@ -143,7 +136,6 @@ const SettingsView = ({
                   </div>
                   <h3 className="text-xl font-bold text-white tracking-tight">Order Quantity</h3>
                 </div>
-                {/* Fortschritts-Anzeige */}
                 {totalSteps > 0 && (
                   <span className="text-[10px] font-mono text-slate-500 bg-slate-800/50 px-2 py-1 rounded-md border border-white/5">
                     {wizardStep + 1} / {totalSteps}
@@ -155,17 +147,14 @@ const SettingsView = ({
                 Adjusts the scouts order quantity.
               </p>
 
-              {/* DESIGN: INPUT MIT LABEL */}
               <div className="flex w-full items-center bg-black/40 border border-white/10 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-blue-500/40 focus-within:border-blue-500/50 transition-all duration-200">
   
-                {/* DER PREFIX-TEIL (LABEL) */}
                 <div className="bg-white/5 px-4 py-3 border-r border-white/10">
                   <span className="text-blue-400 font-mono text-xl whitespace-nowrap font-bold">
                     {currentPartName} =
                   </span>
                 </div>
 
-                {/* DER INPUT-TEIL */}
                 <input 
                   type="number"
                   min="0"
@@ -188,7 +177,6 @@ const SettingsView = ({
               </div>
             </div>
 
-            {/* BUTTONS */}
             <div className="flex gap-2 mt-2">
               {wizardStep > 0 && (
                 <button
@@ -201,7 +189,8 @@ const SettingsView = ({
               <button
                 onClick={() => {
                   if (isLastStep || totalSteps === 0) {
-                    handleSave(false); // <--- Hier reicht einfaches Speichern
+                    // Quantity edits should persist immediately without forcing model retraining.
+                    handleSave(false);
                   } else {
                     setWizardStep(prev => prev + 1);
                   }
@@ -217,12 +206,10 @@ const SettingsView = ({
             </div>
           </div>
 
-          {/* COMPLIANCE RULES CARD (Neu) */}
           {isExpertMode && (
             <div className="md:col-span-2 bg-slate-900/40 p-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 backdrop-blur-md">
               
               <div className="flex justify-between items-center mb-6">
-                {/* Linke Seite: Icon & Title + Status */}
                 <div className="flex items-center gap-6">
                   <div className="flex items-center gap-3">
                     <div className="p-2 bg-blue-500/10 rounded-lg border border-blue-500/20">
@@ -231,16 +218,14 @@ const SettingsView = ({
                     <h3 className="text-xl font-bold text-white tracking-tight">Compliance Rule Config</h3>
                   </div>
                   
-                  {/* Validierungs-Status (jetzt links neben dem Button) */}
                   <div className={`px-3 py-1 rounded-full text-[10px] font-mono uppercase tracking-tighter border ${isValidYaml ? 'border-emerald-500/30 text-emerald-400 bg-emerald-500/10' : 'border-rose-500/30 text-rose-400 bg-rose-500/10'}`}>
                     {isValidYaml ? 'Config Valid' : 'Confiig Invalid'}
                   </div>
                 </div>
 
-                {/* Rechte Seite: Reset Button oben rechts */}
                 <button
                   onClick={async () => {
-                    // Rufe die Funktion auf, die du von App.jsx als Prop erhältst
+                    // Provide a one-click recovery path when manual YAML edits become inconsistent.
                     await handleReset();
                   }}
                   className="p-3 rounded-xl bg-slate-800 text-slate-400 hover:text-white border border-white/5 hover:bg-slate-700 transition-all flex items-center gap-2"
@@ -261,6 +246,7 @@ const SettingsView = ({
               
               <div className="flex gap-4 mt-6">
                 <button
+                  // Compliance changes alter model semantics, so expert save path triggers retraining upstream.
                   onClick={() => handleSave(true)}
                   disabled={!isValidYaml || isSaving}
                   className={`flex-1 flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-black transition-all duration-300 ${!isValidYaml ? 'opacity-50 cursor-not-allowed bg-slate-800' : 'bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 active:scale-95'}`}
