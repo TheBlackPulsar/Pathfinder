@@ -190,7 +190,7 @@ const SettingsView = ({
                 onClick={() => {
                   if (isLastStep || totalSteps === 0) {
                     // Quantity edits should persist immediately without forcing model retraining.
-                    handleSave(false);
+                    handleSave({ requiresRetraining: false });
                   } else {
                     setWizardStep(prev => prev + 1);
                   }
@@ -247,7 +247,7 @@ const SettingsView = ({
               <div className="flex gap-4 mt-6">
                 <button
                   // Compliance changes alter model semantics, so expert save path triggers retraining upstream.
-                  onClick={() => handleSave(true)}
+                  onClick={() => handleSave({ requiresRetraining: true })}
                   disabled={!isValidYaml || isSaving}
                   className={`flex-1 flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-black transition-all duration-300 ${!isValidYaml ? 'opacity-50 cursor-not-allowed bg-slate-800' : 'bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 active:scale-95'}`}
                 >

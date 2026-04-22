@@ -61,7 +61,7 @@ const DecisionLogicView = ({ judgeCandidates }) => {
   const [selectedIdx, setSelectedIdx] = useState(null);
   const [sample, setSample] = useState(null);
   const [shap, setShap] = useState(null);
-  const [explainlocal, setexplainlocal] = useState(null);
+  const [explainLocal, setExplainLocal] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
 
   const allCandidates = judgeCandidates ? Object.values(judgeCandidates).flat().slice(0, 25) : [];
@@ -97,11 +97,11 @@ const DecisionLogicView = ({ judgeCandidates }) => {
 const { flowNodes, flowEdges } = useMemo(() => {
   const nodes = [];
   const edges = [];
-  const treeData = parseLogicTree(explainlocal?.logic_tree);
+  const treeData = parseLogicTree(explainLocal?.logic_tree);
   
   // Backend returns the decisive path separately; UI highlight must follow it, not local tree traversal guesses.
-  const activePathRules = explainlocal?.active_path || [];
-  const fidelity = explainlocal?.fidelity_r2 || 0;
+  const activePathRules = explainLocal?.active_path || [];
+  const fidelity = explainLocal?.fidelity_r2 || 0;
 
   const countLeaves = (node) => {
     if (node.children.length === 0) return 1;
@@ -188,7 +188,7 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
   }
 
   return { flowNodes: nodes, flowEdges: edges };
-}, [explainlocal]);
+}, [explainLocal]);
 
   const fetchLogic = useCallback(async (inputData, targetLevel, partId = 1) => {
     setIsLoading(true);
@@ -201,7 +201,7 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
         fetch(`${API_BASE}/explainlocal${queryPath}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(inputData) })
       ]);
       setShap(await shapRes.json());
-      setexplainlocal(await anchorRes.json());
+      setExplainLocal(await anchorRes.json());
     } catch (err) { console.error(err); } finally { setIsLoading(false); }
   }, []);
 

@@ -63,10 +63,10 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
         discount_percent = np.clip(0.05 + (c_risk * 0.1) - (reliability - 0.65) * 0.1 + np.random.uniform(-0.02, 0.05), 0.02, 0.15)
         discount_threshold = random.choice([500, 1000, 1500, 2500, 5000])
 
-        norm_score = (reliability * weights['reliability']) + \
-                     ((1 - (price/1000)) * weights['price']) + \
-                     ((1 - c_risk) * weights['country_risk']) + \
-                     ((1 - (lead_time/60)) * weights['lead_time'])
+        supplier_quality_score = (reliability * weights['reliability']) + \
+                                 ((1 - (price/1000)) * weights['price']) + \
+                                 ((1 - c_risk) * weights['country_risk']) + \
+                                 ((1 - (lead_time/60)) * weights['lead_time'])
 
         data.append({
             "part_id": part_id + 1,
@@ -84,7 +84,7 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
             "lat": current_geo['lat'],
             "lng": current_geo['lng'],
             # Threshold is tuned to keep class balance usable for downstream model training.
-            "is_good_supplier": 1 if norm_score > 0.48 else 0,
+            "is_good_supplier": 1 if supplier_quality_score > 0.48 else 0,
             "discount_threshold": discount_threshold,
             "discount_percent": round(discount_percent, 4)
         })

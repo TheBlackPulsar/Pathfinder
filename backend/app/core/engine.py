@@ -570,7 +570,7 @@ class SupplyChainAI:
             
         return noisy_predictor
     
-    def get_analysis_data(self, X_background, feature_name, model_type, part_id):
+    def get_feature_effect_data(self, X_background, feature_name, model_type, part_id):
         features = self.scout_features if model_type == "scout" else self.judge_features
         predictor = self._get_predictor_for_ale(model_type, part_id)
         X_aligned = X_background[features]
@@ -582,6 +582,9 @@ class SupplyChainAI:
             return self._get_categorical_data(predictor, X_aligned, feature_name)
         else:
             return self._get_ale_data(X_background, feature_name, model_type, part_id)
+
+    def get_analysis_data(self, X_background, feature_name, model_type, part_id):
+        return self.get_feature_effect_data(X_background, feature_name, model_type, part_id)
 
     def _get_ale_data(self, X_background, feature_name, model_type, part_id):
         features = self.scout_features if model_type == "scout" else self.judge_features

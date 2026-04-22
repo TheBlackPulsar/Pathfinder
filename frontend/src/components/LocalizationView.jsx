@@ -111,7 +111,7 @@ const LocalizationView = ({ companies = [] }) => {
     return "#ef4444";
   };
 
-  const handleRouteGeometry = (coords, startCoords, endCoords) => {
+  const updateActiveRouteCountries = (coords, startCoords, endCoords) => {
     if (!worldData) return;
 
     // Always include origin/destination countries so endpoints stay highlighted even when routing geometry is coarse.
@@ -275,7 +275,7 @@ const activeSupplier = useMemo(() => {
               )}
 
               {mapCenter[0] !== RPTU_COORDS[0] && (
-                <RoutingMachine selectedCoords={mapCenter} startCoords={RPTU_COORDS} onRouteFound={setRouteInfo} onRouteGeometry={(coords) => handleRouteGeometry(coords, RPTU_COORDS, mapCenter)} />
+                <RoutingMachine selectedCoords={mapCenter} startCoords={RPTU_COORDS} onRouteFound={setRouteInfo} onRouteGeometry={(coords) => updateActiveRouteCountries(coords, RPTU_COORDS, mapCenter)} />
               )}
 
               <Marker position={RPTU_COORDS} zIndexOffset={1000} />

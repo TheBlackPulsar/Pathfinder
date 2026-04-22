@@ -7,7 +7,7 @@ import {
 const API_BASE = "http://localhost:8000/api/v1";
 
 const ModelInsightsView = ({ availablePartIds = [] }) => {
-  const [level, setLevel] = useState('scout');
+  const [modelType, setModelType] = useState('scout');
   const [selectedPart, setSelectedPart] = useState(availablePartIds[0] || 1);
   const [showModeSelector, setShowModeSelector] = useState(false);
   const [importanceData, setImportanceData] = useState(null);
@@ -28,10 +28,10 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
       setIsLoading(true);
       try {
         // Judge is global in the backend; only scout endpoints are partitioned by part_id.
-        const partParam = level === 'scout' ? `&part_id=${selectedPart}` : '';
+        const partParam = modelType === 'scout' ? `&part_id=${selectedPart}` : '';
         const [impRes, cmRes] = await Promise.all([
-            fetch(`${API_BASE}/feature_importance?model_type=${level}${partParam}`),
-            fetch(`${API_BASE}/confusion_matrix?model_type=${level}${partParam}`)
+            fetch(`${API_BASE}/feature_importance?model_type=${modelType}${partParam}`),
+            fetch(`${API_BASE}/confusion_matrix?model_type=${modelType}${partParam}`)
         ]);
         
         const impJson = await impRes.json();
@@ -50,7 +50,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
       }
     };
     fetchData();
-  }, [level, selectedPart]);
+  }, [modelType, selectedPart]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -101,7 +101,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
               <div className="flex flex-col items-start">
                 <span className="text-[7px] font-bold text-slate-500 tracking-[0.3em] uppercase">Current View</span>
                 <span className="text-sm font-black text-white uppercase italic">
-                  {level === 'scout' ? `Scout (Part ${selectedPart.toString().padStart(2, '0')})` : 'Judge'}
+                  {modelType === 'scout' ? `Scout (Part ${selectedPart.toString().padStart(2, '0')})` : 'Judge'}
                 </span>
               </div>
               <ChevronDown size={14} className={`text-slate-500 transition-transform ${showModeSelector ? 'rotate-180 text-blue-400' : ''}`} />
@@ -111,9 +111,9 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
               <div className="absolute top-full mt-3 right-0 w-50 bg-slate-900 border border-white/10 shadow-2xl rounded-2xl p-2 z-60 flex flex-col gap-2 animate-in fade-in zoom-in-95 duration-200">
                 
                 <button 
-                  onClick={() => { setLevel('judge'); setShowModeSelector(false); }}
+                  onClick={() => { setModelType('judge'); setShowModeSelector(false); }}
                   className={`w-full text-left px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all ${
-                    level === 'judge' ? 'bg-blue-900/50 text-blue-100 border border-blue-500/30' : 'text-slate-500 hover:bg-slate-800'
+                    modelType === 'judge' ? 'bg-blue-900/50 text-blue-100 border border-blue-500/30' : 'text-slate-500 hover:bg-slate-800'
                   }`}
                 >
                   Judge
@@ -121,10 +121,10 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
 
                 <div className="relative group">
                   <button 
-                    onMouseEnter={() => setLevel('scout')}
-                    onClick={() => { setLevel('scout'); setShowModeSelector(false); }}
+                    onMouseEnter={() => setModelType('scout')}
+                    onClick={() => { setModelType('scout'); setShowModeSelector(false); }}
                     className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all ${
-                      level === 'scout' ? 'bg-blue-900/50 text-blue-100 border border-blue-500/30' : 'text-slate-500 hover:bg-slate-800'
+                      modelType === 'scout' ? 'bg-blue-900/50 text-blue-100 border border-blue-500/30' : 'text-slate-500 hover:bg-slate-800'
                     }`}
                   >
                     Scout
@@ -139,7 +139,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
                           key={id}
                           onClick={(e) => { 
                             e.stopPropagation(); 
-                            setLevel('scout'); 
+                            setModelType('scout'); 
                             setSelectedPart(id); 
                             setShowModeSelector(false); 
                           }}

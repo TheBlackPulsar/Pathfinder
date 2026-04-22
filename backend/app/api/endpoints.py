@@ -104,26 +104,33 @@ def get_stable_top_5(p_id, df, ai_model, quantity=None):
     if quantity is None:
         quantity = ai_model._get_quantity_for_part(p_id)
 
-    eff_costs = []
-    for _, row in part_df.iterrows():
-        c = ai_model._calculate_effective_costs(pd.DataFrame([row]), order_quantity=quantity)
-        eff_costs.append(c)
-    
-    part_df['effective_total_cost'] = eff_costs
-
-    part_df_prepared = ai_model._prepare_scout_features(part_df)
-    model = ai_model.scout_models.get(int(p_id))
-    
-    if model:
-        X = part_df_prepared[ai_model.scout_features]
-        part_df['scout_score'] = model.predict_proba(X)[:, 1]
-    else:
-        part_df['scout_score'] = 0.0
+    part_df = _with_effective_total_cost(part_df, ai_model, quantity)
+    part_df = _with_scout_score(part_df, p_id, ai_model)
     
     return part_df.sort_values(
         by=['scout_score', 'effective_total_cost'], 
         ascending=[False, True]
     ).head(5).to_dict(orient='records')
+
+
+def _with_effective_total_cost(part_df, ai_model, quantity):
+    eff_costs = []
+    for _, row in part_df.iterrows():
+        c = ai_model._calculate_effective_costs(pd.DataFrame([row]), order_quantity=quantity)
+        eff_costs.append(c)
+    part_df['effective_total_cost'] = eff_costs
+    return part_df
+
+
+def _with_scout_score(part_df, p_id, ai_model):
+    part_df_prepared = ai_model._prepare_scout_features(part_df)
+    model = ai_model.scout_models.get(int(p_id))
+    if model:
+        X = part_df_prepared[ai_model.scout_features]
+        part_df['scout_score'] = model.predict_proba(X)[:, 1]
+    else:
+        part_df['scout_score'] = 0.0
+    return part_df
 
 @router.post("/upload_csv")
 async def upload_csv(file: UploadFile = File(...)):
@@ -185,7 +192,7 @@ def feature_importance_route(model_type: str = "scout", part_id: int = 1):
 def analysis_data_route(feature_name: str, model_type: str = "scout", part_id: int = 1):
     X_background = ai._get_background_data(model_type, part_id)
 
-    data = ai.get_analysis_data(X_background, feature_name, model_type, part_id)
+    data = ai.get_feature_effect_data(X_background, feature_name, model_type, part_id)
 
     if not data:
         raise HTTPException(status_code=404, detail="Analysis could not be generated.")

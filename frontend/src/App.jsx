@@ -201,7 +201,7 @@ const App = () => {
     }
   };
 
-  const handleSave = async (isExpertUpdate = false) => {
+  const handleSave = async ({ requiresRetraining = false } = {}) => {
     setIsSaving(true);
     try {
       const currentConfig = jsyaml.load(complianceYaml);
@@ -217,7 +217,7 @@ const App = () => {
 
       if (!res.ok) throw new Error(await res.text());
       
-      if (isExpertUpdate) {
+      if (requiresRetraining) {
         // Rule changes alter model semantics, so cached predictions are invalid until retraining.
         await handleTrainModel(); 
       } else {
