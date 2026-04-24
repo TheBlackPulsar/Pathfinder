@@ -1,6 +1,6 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMap, GeoJSON } from 'react-leaflet';
-import { Search, MapPin } from 'lucide-react';
+import { MapPin, Clock3, X } from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import 'leaflet-routing-machine';
@@ -25,6 +25,16 @@ const WORLD_BOUNDS = [[-90, -180], [90, 180]];
 const RoutingMachine = ({ selectedCoords, onRouteFound, onRouteGeometry }) => {
   const map = useMap();
   const routingControlRef = useRef(null);
+  const onRouteFoundRef = useRef(onRouteFound);
+  const onRouteGeometryRef = useRef(onRouteGeometry);
+
+  useEffect(() => {
+    onRouteFoundRef.current = onRouteFound;
+  }, [onRouteFound]);
+
+  useEffect(() => {
+    onRouteGeometryRef.current = onRouteGeometry;
+  }, [onRouteGeometry]);
 
   useEffect(() => {
     if (!map || !selectedCoords) return;
@@ -44,12 +54,15 @@ const RoutingMachine = ({ selectedCoords, onRouteFound, onRouteGeometry }) => {
     control.on('routesfound', (e) => {
       const route = e.routes[0];
       if (route && routingControlRef.current) {
-        onRouteGeometry(route.coordinates)
-        onRouteFound({ 
+        onRouteGeometryRef.current?.(route.coordinates);
+        onRouteFoundRef.current?.({
             totalKm: (route.summary.totalDistance / 1000).toFixed(0), 
             duration: `${Math.floor(route.summary.totalTime / 3600)}h` 
         });
       }
+    });
+    control.on('routingerror', (e) => {
+      console.error("Routing error:", e?.error || e);
     });
 
     const container = control.getContainer();
@@ -57,23 +70,23 @@ const RoutingMachine = ({ selectedCoords, onRouteFound, onRouteGeometry }) => {
 
     return () => {
       if (routingControlRef.current) {
-        const control = routingControlRef.current;
+        const activeControl = routingControlRef.current;
 
         try {
-          map.removeControl(control);
+          if (activeControl._router && typeof activeControl._router.abort === "function") {
+            activeControl._router.abort();
+          }
+          activeControl.off();
+          if (activeControl._map) {
+            map.removeControl(activeControl);
+          }
         } catch (err) {
-          console.debug("Manuelle Entfernung fehlgeschlagen, erzwinge Cleanup.");
+          console.debug("Routing control cleanup fallback:", err);
         }
-
-        // Defensive teardown avoids late plugin callbacks touching an already-unmounted map instance.
-        control._map = null;
-        if (control._router) control._router = { route: () => {} };
-        control._clearLines = () => {};
-        
         routingControlRef.current = null;
       }
     };
-  }, [map, selectedCoords, onRouteFound]);
+  }, [map, selectedCoords]);
 
   return null;
 };
@@ -84,21 +97,19 @@ const ChangeView = ({ center }) => {
   return null;
 };
 
-const LocalizationView = ({ companies = [] }) => {
-  const [searchTerm, setSearchTerm] = useState("");
-  const [mapCenter, setMapCenter] = useState(RPTU_COORDS); 
+const LocalizationView = ({ selectedSupplier, onClose }) => {
+  const [mapCenter, setMapCenter] = useState(RPTU_COORDS);
   const [routeInfo, setRouteInfo] = useState(null);
   const [worldData, setWorldData] = useState(null);
   const [gpiData, setGpiData] = useState({});
   const [activeCountries, setActiveCountries] = useState([]);
 
-  const filteredCompanies = useMemo(() => {
-    return companies.filter(c => 
-      c.supplier_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.city?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.country?.toLowerCase().includes(searchTerm.toLowerCase())
-    );
-  }, [searchTerm, companies]);
+  const supplierCoords = useMemo(() => {
+    if (!selectedSupplier || selectedSupplier.lat == null || selectedSupplier.lng == null) {
+      return null;
+    }
+    return [selectedSupplier.lat, selectedSupplier.lng];
+  }, [selectedSupplier]);
 
   const getRiskColor = (isoCode) => {
     const countryEntry = Object.values(gpiData).find(entry => entry.iso3c === isoCode);
@@ -111,7 +122,7 @@ const LocalizationView = ({ companies = [] }) => {
     return "#ef4444";
   };
 
-  const updateActiveRouteCountries = (coords, startCoords, endCoords) => {
+  const updateActiveRouteCountries = useCallback((coords, startCoords, endCoords) => {
     if (!worldData) return;
 
     // Always include origin/destination countries so endpoints stay highlighted even when routing geometry is coarse.
@@ -142,7 +153,7 @@ const LocalizationView = ({ companies = [] }) => {
     });
 
     setActiveCountries(Array.from(initialCountries));
-  };
+  }, [worldData]);
 
 useEffect(() => {
   fetch(`${API_BASE}/gpi_data`) 
@@ -157,88 +168,55 @@ useEffect(() => {
     .then(data => setWorldData(data));
 }, []);
 
-const activeSupplier = useMemo(() => {
-  return companies.find(c => [c.lat, c.lng].toString() === mapCenter.toString());
-}, [companies, mapCenter]);
+useEffect(() => {
+  if (!supplierCoords) return;
+  setMapCenter(supplierCoords);
+  setRouteInfo(null);
+  setActiveCountries([]);
+}, [supplierCoords]);
+
+  const handleRouteGeometry = useCallback((coords) => {
+    if (!supplierCoords) return;
+    updateActiveRouteCountries(coords, RPTU_COORDS, supplierCoords);
+  }, [supplierCoords, updateActiveRouteCountries]);
 
   return (
     <div className="animate-in fade-in slide-in-from-bottom-8 duration-1000">
       
       <div className="sticky top-0 z-40 pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
         <div className="max-w-6xl mx-auto">
-          <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 min-h-20">
-            <h1 className="text-3xl font-black italic tracking-tighter uppercase leading-none text-white flex items-center gap-4">
-              <MapPin size={20} className="text-blue-400" />
-              Localization
-            </h1>
-            <div className="relative w-96">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={18} />
-              <input 
-                type="text"
-                placeholder="Search Supplier, City or Country..."
-                className="w-full bg-slate-950/50 border border-white/10 rounded-2xl py-3 pl-12 pr-4 text-white font-mono text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
+          <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 min-h-20 gap-6">
+            <div className="flex flex-col">
+              <h1 className="text-xl font-black tracking-tight uppercase text-white flex items-center gap-3">
+                <MapPin size={18} className="text-blue-400" />
+                Route Overview
+              </h1>
+              <div className="text-[11px] font-mono text-slate-300 mt-1">
+                {selectedSupplier?.supplier_name || "Unknown Supplier"} {'->'} RPTU Kaiserslautern
+              </div>
+            </div>
+            <div className="flex items-center gap-5">
+              <div className="text-right">
+                <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">Estimated Time</div>
+                <div className="text-lg font-mono font-black text-white flex items-center gap-2 justify-end">
+                  <Clock3 size={14} className="text-blue-400" />
+                  {routeInfo?.duration || "--"}
+                </div>
+              </div>
+              <button
+                onClick={onClose}
+                className="p-2 rounded-full border border-white/15 hover:border-white/40 hover:bg-white/10 text-slate-300 hover:text-white transition-all"
+                aria-label="Close localization view"
+              >
+                <X size={18} />
+              </button>
             </div>
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-8 mt-8">
-        
-        <div className="lg:col-span-1 space-y-6">
-          <div className="bg-slate-900/40 border border-white/5 rounded-[2.5rem] p-6 backdrop-blur-xl shadow-2xl">
-            
-            {routeInfo && (
-              <div className="mb-6 p-5 rounded-2xl border border-blue-500/30 bg-blue-500/10 animate-in zoom-in-95">
-                <div className="text-[10px] font-black text-blue-400 uppercase tracking-widest mb-1">Est. Logistics</div>
-                <div className="text-3xl font-mono font-black text-white">{routeInfo.duration}</div>
-                <div className="text-[10px] text-slate-500 font-mono mt-2 uppercase">{routeInfo.totalKm} km total</div>
-              </div>
-            )}
-
-            <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] mb-6 px-2 text-center">
-              Supplier Results
-            </h3>
-
-            <div className="space-y-2 max-h-[60vh] overflow-y-auto pr-2 custom-scrollbar">
-              <button 
-                onClick={() => { setMapCenter(RPTU_COORDS); setRouteInfo(null); setActiveCountries([]); }}
-                className="w-full p-4 rounded-xl border border-blue-500/30 bg-blue-600/10 hover:bg-blue-600/20 transition-all text-left mb-4 flex flex-col group"
-              >
-                <div className="text-[10px] font-black text-blue-400 uppercase tracking-widest">
-                    RPTU Kaiserslautern
-                </div>
-                <div className="text-[9px] font-mono text-white mt-1.5 flex items-center gap-2 opacity-66 group-hover:opacity-100 transition-opacity">
-                    <MapPin size={10} className="text-blue-500" />
-                    <span>Kaiserslautern, Germany</span>
-                </div>
-              </button>
-
-              {filteredCompanies.map((c, i) => (
-                <button 
-                    key={i} 
-                    onClick={() => { setMapCenter([c.lat, c.lng]); setRouteInfo(null); setActiveCountries([]); }}
-                    className={`w-full p-4 rounded-xl border text-left transition-all group mb-2 flex flex-col
-                    ${mapCenter[0] === c.lat ? 'bg-blue-600/20 border-blue-500/50 shadow-inner' : 'bg-slate-950/20 border-white/5 hover:border-white/10'}`}
-                >
-                    <div className={`text-[10px] font-black uppercase truncate tracking-wider block ${mapCenter[0] === c.lat ? 'text-blue-400' : 'text-white'}`}>
-                    {c.supplier_name}
-                    </div>
-
-                    <div className="text-[9px] font-mono text-white mt-1.5 flex items-center gap-2 opacity-66 group-hover:opacity-100 transition-opacity">
-                    <MapPin size={10} className={mapCenter[0] === c.lat ? 'text-blue-500' : 'text-white'} /> 
-                    <span>{c.city}, {c.country}</span>
-                    </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className="lg:col-span-3">
-          <div className="bg-slate-900/60 border border-white/10 rounded-[3rem] shadow-2xl overflow-hidden relative h-[70vh] min-h-150">
+      <div className="mt-8">
+        <div className="bg-slate-900/60 border border-white/10 rounded-[3rem] shadow-2xl overflow-hidden relative h-[72vh] min-h-[640px]">
             <MapContainer 
               center={mapCenter} 
               zoom={mapCenter[0] === RPTU_COORDS[0] ? 6 : 13}
@@ -274,28 +252,22 @@ const activeSupplier = useMemo(() => {
                 />
               )}
 
-              {mapCenter[0] !== RPTU_COORDS[0] && (
-                <RoutingMachine selectedCoords={mapCenter} startCoords={RPTU_COORDS} onRouteFound={setRouteInfo} onRouteGeometry={(coords) => updateActiveRouteCountries(coords, RPTU_COORDS, mapCenter)} />
+              {supplierCoords && (
+                <RoutingMachine
+                  selectedCoords={supplierCoords}
+                  onRouteFound={setRouteInfo}
+                  onRouteGeometry={handleRouteGeometry}
+                />
               )}
 
               <Marker position={RPTU_COORDS} zIndexOffset={1000} />
-
-              {routeInfo && activeSupplier ? (
-                // Reduce marker noise during route mode so logistics context stays readable.
-                <Marker position={[activeSupplier.lat, activeSupplier.lng]} zIndexOffset={1000}>
-                  <Popup>{activeSupplier.supplier_name}</Popup>
+              {selectedSupplier?.lat != null && selectedSupplier?.lng != null && (
+                <Marker position={[selectedSupplier.lat, selectedSupplier.lng]} zIndexOffset={1000}>
+                  <Popup>{selectedSupplier.supplier_name}</Popup>
                 </Marker>
-              ) : (
-                filteredCompanies.map((c, i) => (
-                  <Marker key={`comp-${i}`} position={[c.lat, c.lng]}>
-                    <Popup>{c.supplier_name}</Popup>
-                  </Marker>
-                ))
               )}
             </MapContainer>
-          </div>
         </div>
-
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   RefreshCcw, ShieldCheck, ChevronDown, LayoutDashboard, 
-  Settings, Activity, Binary, MapPin, Route
+  Settings, Activity, Binary, Route, Navigation, SlidersHorizontal
 } from 'lucide-react';
 import jsyaml from 'js-yaml';
 
@@ -42,17 +42,56 @@ const App = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
   const [isTraining, setIsTraining] = useState(false);
+  const [trainingProgress, setTrainingProgress] = useState(0);
+  const [generationProgress, setGenerationProgress] = useState(0);
   const [complianceYaml, setComplianceYaml] = useState('{}'); 
   const [isValidYaml, setIsValidYaml] = useState(true);
   const [config, setConfig] = useState(null);
   const [settings, setSettings] = useState(null);
   
   const [coords, setCoords] = useState({});
+  const [localizationSelection, setLocalizationSelection] = useState(null);
+  const [showCardFieldFilters, setShowCardFieldFilters] = useState(false);
+  const [visibleCardFields, setVisibleCardFields] = useState([
+    'reliability',
+    'lead_time_days',
+    'country_risk',
+    'co2_per_unit',
+    'discount',
+    'norm_system',
+    'tech_stack'
+  ]);
   const cardRefs = useRef({});
+  const progressPollingRef = useRef({ training: null, generation: null });
+
+  const stopProgressPolling = (kind) => {
+    const timerId = progressPollingRef.current[kind];
+    if (timerId) {
+      window.clearInterval(timerId);
+      progressPollingRef.current[kind] = null;
+    }
+  };
+
+  const startProgressPolling = (operation, setProgress, kind) => {
+    stopProgressPolling(kind);
+    const poll = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/progress/${operation}`);
+        if (!res.ok) return;
+        const payload = await res.json();
+        setProgress(Math.max(0, Math.min(100, Number(payload.progress) || 0)));
+      } catch (err) {
+        console.error(`Progress polling failed for ${operation}:`, err);
+      }
+    };
+
+    poll();
+    const timerId = window.setInterval(poll, 500);
+    progressPollingRef.current[kind] = timerId;
+  };
 
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} />, minLevel: 'user' },
-    { id: 'localization', label: 'Localization', icon: <MapPin size={20} />, minLevel: 'user' },
     { id: 'analytics', label: 'Model Insights', icon: <Activity size={20} />, minLevel: 'expert' },
     { id: 'logic', label: 'Decision Logic', icon: <Binary size={20} />, minLevel: 'expert' },
     { id: 'settings', label: 'Settings', icon: <Settings size={20} />, minLevel: 'user' },
@@ -109,16 +148,21 @@ const App = () => {
 
   const handleGenerateData = async () => {
     setIsGenerating(true);
+    setGenerationProgress(0);
+    startProgressPolling("generate_data", setGenerationProgress, "generation");
     try {
       const res = await fetch(`${API_BASE}/generate_data`, { method: 'POST' });
       const result = await res.json();
       if (result.status === "success") {
+        setGenerationProgress(100);
         await initDashboard();
       }
     } catch (err) {
       console.error("DataGen failed:", err);
     } finally {
+      stopProgressPolling("generation");
       setIsGenerating(false);
+      window.setTimeout(() => setGenerationProgress(0), 400);
     }
   };
 
@@ -152,10 +196,13 @@ const App = () => {
 
   const handleTrainModel = async () => {
     setIsTraining(true);
+    setTrainingProgress(0);
+    startProgressPolling("train", setTrainingProgress, "training");
     try {
       const res = await fetch(`${API_BASE}/train`, { method: 'POST' });
       const result = await res.json();
       if (result.status === "success") {
+        setTrainingProgress(100);
         alert("Training erfolgreich abgeschlossen: " + result.message);
         await initDashboard();
       }
@@ -163,7 +210,9 @@ const App = () => {
       console.error("Training failed:", err);
       alert("Fehler beim Training.");
     } finally {
+      stopProgressPolling("training");
       setIsTraining(false);
+      window.setTimeout(() => setTrainingProgress(0), 400);
     }
   };
 
@@ -263,6 +312,19 @@ const App = () => {
     };
   }, [isLoading, data, userSelection, expandedSuppliers, isSidebarExpanded, activeTab]);
 
+  useEffect(() => {
+    return () => {
+      stopProgressPolling("training");
+      stopProgressPolling("generation");
+    };
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'localization') {
+      setActiveTab('dashboard');
+    }
+  }, [activeTab]);
+
   const renderPath = (selection, color, isDashed = false) => {
     const pIds = [1, 2, 3, 4, 5];
     let pathD = "";
@@ -278,6 +340,26 @@ const App = () => {
             strokeDasharray={isDashed ? "8,8" : "0"} 
             className="transition-all duration-700 opacity-20" />
     );
+  };
+
+  const cardFieldConfig = [
+    { id: 'reliability', label: 'Reliability' },
+    { id: 'lead_time_days', label: 'Lead Time' },
+    { id: 'country_risk', label: 'Country Risk' },
+    { id: 'co2_per_unit', label: 'CO2 / Unit' },
+    { id: 'discount', label: 'Discount' },
+    { id: 'norm_system', label: 'Norm System' },
+    { id: 'tech_stack', label: 'Tech Stack' }
+  ];
+
+  const toggleCardField = (fieldId) => {
+    setVisibleCardFields((prev) => {
+      if (prev.includes(fieldId)) {
+        if (prev.length === 1) return prev;
+        return prev.filter((id) => id !== fieldId);
+      }
+      return [...prev, fieldId];
+    });
   };
 
   const renderDashboardView = () => (
@@ -350,7 +432,62 @@ const App = () => {
         </div>
       </div>
 
+      {isLoading ? (
+        <div className="mt-8 h-[70vh] flex flex-col items-center justify-center bg-slate-900/20 rounded-[3rem] border border-white/5 border-dashed">
+          <RefreshCcw className="animate-spin text-blue-500 mb-6" size={40} />
+          <p className="font-mono text-[10px] text-slate-500 tracking-[0.5em] uppercase">Loading Dashboard...</p>
+        </div>
+      ) : (
       <div className="relative mt-8">
+        <div className="mb-5 flex items-center justify-end pr-1 relative">
+          <button
+            onClick={() => setShowCardFieldFilters((prev) => !prev)}
+            className={`p-2 rounded-lg border transition-all ${
+              showCardFieldFilters || visibleCardFields.length < cardFieldConfig.length
+                ? 'border-blue-500/40 bg-blue-600/20 text-blue-300'
+                : 'border-white/10 bg-slate-950/40 text-slate-400 hover:text-white'
+            }`}
+            aria-label="Toggle card field filters"
+            title="Filter visible card fields"
+          >
+            <SlidersHorizontal size={13} />
+          </button>
+
+          {showCardFieldFilters && (
+            <div className="absolute right-0 top-12 z-40 w-[34rem] bg-slate-900/95 border border-white/10 rounded-2xl p-4 shadow-2xl backdrop-blur-md">
+              <div className="flex items-center mb-3">
+                <div className="text-[10px] uppercase tracking-widest text-slate-400 font-bold">
+                  Card Fields ({visibleCardFields.length}/{cardFieldConfig.length})
+                </div>
+                <button
+                  onClick={() => setVisibleCardFields(cardFieldConfig.map((f) => f.id))}
+                  className="ml-auto text-[10px] px-3 py-1.5 rounded-full border border-white/10 bg-slate-950/50 text-slate-300 hover:text-white transition-all uppercase tracking-wide font-bold"
+                >
+                  Reset
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {cardFieldConfig.map((field) => {
+                  const isActive = visibleCardFields.includes(field.id);
+                  return (
+                    <button
+                      key={field.id}
+                      onClick={() => toggleCardField(field.id)}
+                      className={`text-[10px] px-3 py-1.5 rounded-full border transition-all font-bold uppercase tracking-wide ${
+                        isActive
+                          ? 'border-blue-500/40 bg-blue-600/20 text-blue-200'
+                          : 'border-white/10 bg-slate-950/40 text-slate-500 hover:text-slate-300'
+                      }`}
+                    >
+                      {field.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
         <svg className="absolute inset-0 w-full h-full pointer-events-none z-0 overflow-visible">
           {renderPath(aiChoice, "#3b82f6", true)}
           {renderPath(userSelection, "#f59e0b")}
@@ -359,7 +496,9 @@ const App = () => {
         <div className="grid grid-cols-5 gap-x-4 gap-y-2 relative z-10 w-full table-fixed">
           {[1, 2, 3, 4, 5].map(pId => (
             <div key={`h-${pId}`} className="text-center pb-2 border-b border-slate-800/50 mx-4">
-               <span className="text-[10px] font-bold text-slate-600 uppercase tracking-[0.4em]">Scout {pId}</span>
+               <span className="text-[10px] font-bold text-slate-600 uppercase tracking-[0.2em]">
+                 {data[pId]?.[0]?.part_name || `Part ${pId}`}
+               </span>
             </div>
           ))}
 
@@ -388,16 +527,47 @@ const App = () => {
                     </div>
                     <div className={`px-4 bg-black/20 transition-all duration-500 ease-in-out overflow-hidden ${isExpanded ? 'max-h-125 py-4 border-t border-white/3' : 'max-h-0'}`}>
                       <div className="space-y-1">
-                        <DataRow label="Reliability" value={`${(s.reliability * 100).toFixed(0)}%`} />
-                        <DataRow label="Lead Time" value={`${s.lead_time_days} Days`} />
-                        <DataRow label="Country Risk" value={`${(s.country_risk * 100).toFixed(0)}%`} highlight={s.country_risk > 0.4} />
-                        <DataRow label="CO2 / Unit" value={`${s.co2_per_unit || '1.2'} kg`} />
-                        <DataRow 
-                          label="Discount" 
-                          value={`${((s.discount_percent || 0) * 100).toFixed(0)}% (> ${s.discount_threshold || 5000})`} 
-                        />
-                        <DataRow label="Norm System" value={s.norm_system || 'ISO 9001'} expertOnly />
-                        <DataRow label="Tech Stack" value={s.tech_stack || 'Legacy'} expertOnly />
+                        {visibleCardFields.includes('reliability') && (
+                          <DataRow label="Reliability" value={`${(s.reliability * 100).toFixed(0)}%`} />
+                        )}
+                        {visibleCardFields.includes('lead_time_days') && (
+                          <DataRow label="Lead Time" value={`${s.lead_time_days} Days`} />
+                        )}
+                        {visibleCardFields.includes('country_risk') && (
+                          <DataRow label="Country Risk" value={`${(s.country_risk * 100).toFixed(0)}%`} highlight={s.country_risk > 0.4} />
+                        )}
+                        {visibleCardFields.includes('co2_per_unit') && (
+                          <DataRow label="CO2 / Unit" value={`${s.co2_per_unit || '1.2'} kg`} />
+                        )}
+                        {visibleCardFields.includes('discount') && (
+                          <DataRow
+                            label="Discount"
+                            value={`${((s.discount_percent || 0) * 100).toFixed(0)}% (> ${s.discount_threshold || 5000})`}
+                          />
+                        )}
+                        {visibleCardFields.includes('norm_system') && (
+                          <DataRow label="Norm System" value={s.norm_system || 'ISO 9001'} expertOnly />
+                        )}
+                        {visibleCardFields.includes('tech_stack') && (
+                          <DataRow label="Tech Stack" value={s.tech_stack || 'Legacy'} expertOnly />
+                        )}
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setLocalizationSelection({
+                              supplier_name: s.supplier_name,
+                              lat: s.lat,
+                              lng: s.lng,
+                              city: s.city,
+                              country: s.country,
+                              part_id: pId
+                            });
+                          }}
+                          className="w-full mt-3 py-2 px-3 rounded-lg bg-blue-600/10 border border-blue-500/30 hover:bg-blue-600/20 text-blue-300 hover:text-white transition-all text-[10px] font-bold uppercase tracking-widest flex items-center justify-center gap-2"
+                        >
+                          <Navigation size={12} />
+                          Open Route
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -407,6 +577,7 @@ const App = () => {
           ))}
         </div>
       </div>
+      )}
     </div>
   );
 
@@ -461,8 +632,16 @@ const App = () => {
 
       <main className={`grow transition-all duration-300 relative ${isSidebarExpanded ? 'ml-64' : 'ml-20'}`}>
         <div className="p-12 max-w-400 mx-auto">
-          {activeTab === 'dashboard' && renderDashboardView()}
-          {activeTab === 'localization' && (<LocalizationView companies={Object.values(data).flat()} />)}
+          {activeTab === 'dashboard' && (
+            localizationSelection ? (
+              <LocalizationView
+                selectedSupplier={localizationSelection}
+                onClose={() => setLocalizationSelection(null)}
+              />
+            ) : (
+              renderDashboardView()
+            )
+          )}
           {activeTab === 'analytics' && (<ModelInsightsView availablePartIds={Object.keys(data).map(Number).sort((a, b) => a - b)} />)}
           {activeTab === 'logic' && <DecisionLogicView judgeCandidates={data} />}
           
@@ -474,8 +653,10 @@ const App = () => {
               setSettings={setSettings}
               isExpertMode={isExpertMode}
               isTraining={isTraining}
+              trainingProgress={trainingProgress}
               handleTrainModel={handleTrainModel}
               isGenerating={isGenerating}
+              generationProgress={generationProgress}
               handleGenerateData={handleGenerateData}
               isUploading={isUploading}
               handleFileUpload={handleFileUpload}

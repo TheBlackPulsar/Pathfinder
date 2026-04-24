@@ -1,57 +1,65 @@
+# Inventory Einstellungen
 inventory_settings:
   default_order_quantity: 0
   part_specific_quantities:
-    '1': 1
-    '2': 1
-    '3': 1
-    '4': 1
-    '5': 1
+    "1": 1000                # Default 1000
+    "2": 1000                # Default 1000
+    "3": 1000                # Default 1000
+    "4": 1000                # Default 1000
+    "5": 1000                # Default 1000
+
+# Compliance Regeln
 compliance_rules:
   global:
-    strict_override: true
-    max_country_risk: 0.7
-    min_reliability: 0.4
-    min_tech_stack_score: 0.3
-    tech_stack_penalty: 0.5
-    max_co2: 40
-    max_lead_time: 35
-    required_norms: []
+
+    strict_override: true    # Default true
+    
+    max_country_risk: 1.0     # Default 1.0
+    min_reliability: 0.0      # Default 0.0
+    min_tech_stack_score: 0.0 # Default 0.0
+    tech_stack_penalty: 1.0   # Default 1.0
+    max_co2: 999999.0         # Default 999999.0
+    max_lead_time: 999        # Default 999
+    required_norms: []        # Default []
+
   part_specific:
-    '1':
-      max_country_risk: 1
-      min_reliability: 0
-      min_tech_stack_score: 0
-      tech_stack_penalty: 1
-      max_co2: 999999
-      max_lead_time: 999
-    '2':
-      max_country_risk: 1
-      min_reliability: 0
-      min_tech_stack_score: 0
-      tech_stack_penalty: 1
-      max_co2: 999999
-      max_lead_time: 999
-    '3':
-      max_country_risk: 1
-      min_reliability: 0
-      min_tech_stack_score: 0
-      tech_stack_penalty: 1
-      max_co2: 999999
-      max_lead_time: 999
-    '4':
-      max_country_risk: 1
-      min_reliability: 0
-      min_tech_stack_score: 0
-      tech_stack_penalty: 1
-      max_co2: 999999
-      max_lead_time: 999
-    '5':
-      max_country_risk: 1
-      min_reliability: 0
-      min_tech_stack_score: 0
-      tech_stack_penalty: 1
-      max_co2: 999999
-      max_lead_time: 999
+    "1": 
+      max_country_risk: 1.0     # Default 1.0
+      min_reliability: 0.0      # Default 0.0
+      min_tech_stack_score: 0.0 # Default 0.0
+      tech_stack_penalty: 1.0   # Default 1.0
+      max_co2: 999999.0         # Default 999999.0
+      max_lead_time: 999        # Default 999
+    "2": 
+      max_country_risk: 1.0     # Default 1.0
+      min_reliability: 0.0      # Default 0.0
+      min_tech_stack_score: 0.0 # Default 0.0
+      tech_stack_penalty: 1.0   # Default 1.0
+      max_co2: 999999.0         # Default 999999.0
+      max_lead_time: 999        # Default 999
+    "3": 
+      max_country_risk: 1.0     # Default 1.0
+      min_reliability: 0.0      # Default 0.0
+      min_tech_stack_score: 0.0 # Default 0.0
+      tech_stack_penalty: 1.0   # Default 1.0
+      max_co2: 999999.0         # Default 999999.0
+      max_lead_time: 999        # Default 999
+    "4": 
+      max_country_risk: 1.0     # Default 1.0
+      min_reliability: 0.0      # Default 0.0
+      min_tech_stack_score: 0.0 # Default 0.0
+      tech_stack_penalty: 1.0   # Default 1.0
+      max_co2: 999999.0         # Default 999999.0
+      max_lead_time: 999        # Default 999
+    "5": 
+      max_country_risk: 1.0     # Default 1.0
+      min_reliability: 0.0      # Default 0.0
+      min_tech_stack_score: 0.0 # Default 0.0
+      tech_stack_penalty: 1.0   # Default 1.0
+      max_co2: 999999.0         # Default 999999.0
+      max_lead_time: 999        # Default 999
+
+# Wirtschaftliche Gewichtung
 economic_weights:
-  price_importance: 0.4
-  discount_impact: 1.2
+  price_importance: 0.4       # Gewichtung des Preises im Score (0.0 - 1.0)
+  discount_impact: 1.2        # Multiplikator für Rabatteffekte auf die Kosten

@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis,
+  CartesianGrid, Tooltip, BarChart, Bar, ReferenceLine } from 'recharts';
 import { 
   Activity, BarChart3, Grid3X3, Target, 
-  Zap, ShieldCheck, Award, ChevronDown, ChevronRight 
+  Zap, ShieldCheck, Award, ChevronDown, ChevronRight, X 
 } from 'lucide-react';
 
 const API_BASE = "http://localhost:8000/api/v1";
@@ -13,6 +15,11 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
   const [importanceData, setImportanceData] = useState(null);
   const [cmData, setCmData] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [activeDetail, setActiveDetail] = useState(null);
+  const [isDetailLoading, setIsDetailLoading] = useState(false);
+  const [detailChartData, setDetailChartData] = useState(null);
+  const [detailChartType, setDetailChartType] = useState(null);
+  const [isChartReady, setIsChartReady] = useState(false);
   
   const selectorRef = useRef(null);
 
@@ -61,6 +68,69 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  useEffect(() => {
+    if (!activeDetail) return;
+
+    const fetchDetailData = async () => {
+      setIsDetailLoading(true);
+      try {
+        const params = new URLSearchParams({
+          feature_name: activeDetail.name,
+          model_type: modelType,
+          part_id: selectedPart.toString()
+        });
+
+        const response = await fetch(`${API_BASE}/analysis_data?${params.toString()}`);
+        if (!response.ok) throw new Error('Network response was not ok');
+        
+        const json = await response.json();
+
+        if (json.type === 'ale' && Array.isArray(json.feature_values) && Array.isArray(json.ale_values)) {
+          const formattedData = json.feature_values.map((val, index) => {
+            const rawY = json.ale_values[index];
+            const y = Array.isArray(rawY) ? Number(rawY[0]) : Number(rawY);
+            return {
+              x: Number(val),
+              y: Number.isFinite(y) ? y : 0,
+              yPos: Number.isFinite(y) && y > 0 ? y : 0,
+              yNeg: Number.isFinite(y) && y < 0 ? y : 0
+            };
+          });
+          setDetailChartType('ale');
+          setDetailChartData(formattedData);
+        } else if (json.type === 'categorical' && Array.isArray(json.categories) && Array.isArray(json.mean_probs)) {
+          const formattedData = json.categories.map((category, index) => ({
+            x: String(category),
+            y: Number(json.mean_probs[index] ?? 0)
+          }));
+          setDetailChartType('categorical');
+          setDetailChartData(formattedData);
+        } else {
+          setDetailChartType(null);
+          setDetailChartData(null);
+        }
+      } catch (err) {
+        console.error("Detail Fetch Error:", err);
+        setDetailChartType(null);
+        setDetailChartData(null);
+      } finally {
+        setIsDetailLoading(false);
+      }
+    };
+
+    fetchDetailData();
+  }, [activeDetail, modelType, selectedPart]);
+
+  useEffect(() => {
+    if (activeDetail) {
+      const timer = setTimeout(() => setIsChartReady(true), 300);
+      return () => {
+        clearTimeout(timer);
+        setIsChartReady(false);
+      };
+    }
+  }, [activeDetail]);
 
   const calculateMetrics = () => {
     if (!cmData) return null;
@@ -161,66 +231,158 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
         </div>
       </div>
 
-      <div className={`grid grid-cols-1 lg:grid-cols-2 gap-10 mt-8 transition-all duration-500 ${isLoading ? 'opacity-30 grayscale blur-[1px]' : 'opacity-100'}`}>
-        <div className="bg-slate-900/30 border border-white/5 p-10 rounded-[3rem] backdrop-blur-xl shadow-2xl flex flex-col h-[calc(100vh-220px)] relative overflow-hidden">
-          <h3 className="text-xs font-bold text-slate-400 mb-10 flex items-center gap-3 uppercase tracking-widest">
-            <BarChart3 size={16} className="text-blue-500" /> Feature Importance
-          </h3>
-          <div className="space-y-8 overflow-y-auto pr-2 custom-scrollbar">
-            {importanceData?.map((item) => (
-              <div key={item.name} className="space-y-2">
-                <div className="flex justify-between text-[13px] font-mono uppercase tracking-tighter text-slate-500">
-                  <span className="text-slate-200">{item.name.replace(/_/g, ' ')}</span>
-                  <span className="text-blue-400 font-bold">{(item.value * 100).toFixed(1)}%</span>
-                </div>
-                <div className="h-1 bg-slate-950 rounded-full overflow-hidden border border-white/5">
-                  <div className="h-full bg-linear-to-r from-blue-700 to-cyan-400 transition-all duration-1000 ease-out shadow-[0_0_10px_rgba(59,130,246,0.5)]"
-                    style={{ width: `${item.value * 100}%` }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="bg-slate-900/30 border border-white/5 p-10 rounded-[3rem] backdrop-blur-xl shadow-2xl flex flex-col h-[calc(100vh-220px)] relative overflow-hidden">
-          <h3 className="text-xs font-bold text-slate-400 mb-6 flex items-center gap-3 uppercase tracking-widest justify-center shrink-0">
-            <Grid3X3 size={16} className="text-emerald-500" /> Confusion Matrix
-          </h3>
-          {cmData && (
-            <div className="flex flex-col grow justify-between min-h-0"> 
-              <div className="grow flex items-center justify-center py-4">
-                <div className="grid grid-cols-2 gap-4 max-w-sm w-full">
-                  {cmData.matrix.map((row, i) => 
-                    row.map((value, j) => {
-                      const isCorrect = i === j;
-                      const maxVal = Math.max(...cmData.matrix.flat());
-                      // Keep a visible baseline so low-frequency cells still communicate class coverage.
-                      const intensity = 0.1 + (value / maxVal) * 0.7;
-                      return (
-                        <div key={`${i}-${j}`} className={`aspect-square rounded-3xl border flex flex-col items-center justify-center transition-all duration-700 relative overflow-hidden ${isCorrect ? 'border-emerald-500/20' : value > 0 ? 'border-red-500/20' : 'border-white/5 bg-slate-950/50'}`}>
-                          <div className={`absolute inset-0 transition-all duration-1000 ${isCorrect ? 'bg-emerald-500' : 'bg-red-500'}`} style={{ opacity: value > 0 ? intensity : 0 }} />
-                          <div className="relative z-10 flex flex-col items-center p-2 text-center">
-                            <div className="text-[8px] mb-1 font-bold uppercase tracking-[0.2em] text-white leading-tight">
-                              {i === 0 && j === 0 && "True Negative"}{i === 0 && j === 1 && "False Positive"}{i === 1 && j === 0 && "False Negative"}{i === 1 && j === 1 && "True Positive"}
-                            </div>
-                            <div className="text-3xl font-mono font-black text-white drop-shadow-md">{value}</div>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3 shrink-0 pt-4">
-                {metrics?.map((m) => (
-                  <div key={m.label} className="bg-slate-950/50 border border-white/5 p-3 rounded-2xl flex flex-col items-center shadow-inner">
-                    <div className="flex items-center gap-2 mb-0.5">
-                      <span className={`${m.color} opacity-60 scale-75`}>{m.icon}</span>
-                      <span className="text-[10px] font-mono text-white-600 uppercase tracking-widest">{m.label}</span>
-                    </div>
-                    <span className={`text-lg font-mono font-black ${m.color}`}>{(m.val * 100).toFixed(1)}%</span>
+      <div className="relative">
+        <div className={`grid grid-cols-1 lg:grid-cols-2 gap-10 mt-8 transition-all duration-500 ${isLoading ? 'opacity-30 grayscale blur-[1px]' : 'opacity-100'}`}>
+          <div className="bg-slate-900/30 border border-white/5 p-10 rounded-[3rem] backdrop-blur-xl shadow-2xl flex flex-col h-[calc(100vh-220px)] relative overflow-hidden">
+            <h3 className="text-xs font-bold text-slate-400 mb-10 flex items-center gap-3 uppercase tracking-widest">
+              <BarChart3 size={16} className="text-blue-500" /> Feature Importance
+            </h3>
+            <div className="space-y-4 overflow-y-auto pr-2 custom-scrollbar">
+              {importanceData?.map((item) => (
+                <button 
+                  key={item.name} 
+                  onClick={() => setActiveDetail(item)}
+                  className="w-full text-left group block space-y-1 p-2 hover:bg-white/5 rounded-xl transition-colors"
+                >
+                  <div className="flex justify-between items-center text-[13px] font-mono uppercase tracking-tighter text-slate-500">
+                    <span className="text-slate-200 flex items-center gap-2">
+                      {item.name.replace(/_/g, ' ')}
+                      <ChevronRight size={14} className="opacity-0 group-hover:opacity-100 transition-opacity text-blue-500" />
+                    </span>
+                    <span className="text-blue-400 font-bold">{(item.value * 100).toFixed(1)}%</span>
                   </div>
-                ))}
+                  
+                  <div className="h-1 bg-slate-950 rounded-full overflow-hidden border border-white/5">
+                    <div 
+                      className="h-full bg-linear-to-r from-blue-700 to-cyan-400 transition-all duration-1000 ease-out"
+                      style={{ width: `${item.value * 100}%` }} 
+                    />
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-slate-900/30 border border-white/5 p-10 rounded-[3rem] backdrop-blur-xl shadow-2xl flex flex-col h-[calc(100vh-220px)] relative overflow-hidden">
+            <h3 className="text-xs font-bold text-slate-400 mb-6 flex items-center gap-3 uppercase tracking-widest justify-center shrink-0">
+              <Grid3X3 size={16} className="text-emerald-500" /> Confusion Matrix
+            </h3>
+            {cmData && (
+              <div className="flex flex-col grow justify-between min-h-0"> 
+                <div className="grow flex items-center justify-center py-4">
+                  <div className="grid grid-cols-2 gap-4 max-w-sm w-full">
+                    {cmData.matrix.map((row, i) => 
+                      row.map((value, j) => {
+                        const isCorrect = i === j;
+                        const maxVal = Math.max(...cmData.matrix.flat());
+                        // Keep a visible baseline so low-frequency cells still communicate class coverage.
+                        const intensity = 0.1 + (value / maxVal) * 0.7;
+                        return (
+                          <div key={`${i}-${j}`} className={`aspect-square rounded-3xl border flex flex-col items-center justify-center transition-all duration-700 relative overflow-hidden ${isCorrect ? 'border-emerald-500/20' : value > 0 ? 'border-red-500/20' : 'border-white/5 bg-slate-950/50'}`}>
+                            <div className={`absolute inset-0 transition-all duration-1000 ${isCorrect ? 'bg-emerald-500' : 'bg-red-500'}`} style={{ opacity: value > 0 ? intensity : 0 }} />
+                            <div className="relative z-10 flex flex-col items-center p-2 text-center">
+                              <div className="text-[8px] mb-1 font-bold uppercase tracking-[0.2em] text-white leading-tight">
+                                {i === 0 && j === 0 && "True Negative"}{i === 0 && j === 1 && "False Positive"}{i === 1 && j === 0 && "False Negative"}{i === 1 && j === 1 && "True Positive"}
+                              </div>
+                              <div className="text-3xl font-mono font-black text-white drop-shadow-md">{value}</div>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3 shrink-0 pt-4">
+                  {metrics?.map((m) => (
+                    <div key={m.label} className="bg-slate-950/50 border border-white/5 p-3 rounded-2xl flex flex-col items-center shadow-inner">
+                      <div className="flex items-center gap-2 mb-0.5">
+                        <span className={`${m.color} opacity-60 scale-75`}>{m.icon}</span>
+                        <span className="text-[10px] font-mono text-white-600 uppercase tracking-widest">{m.label}</span>
+                      </div>
+                      <span className={`text-lg font-mono font-black ${m.color}`}>{(m.val * 100).toFixed(1)}%</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {activeDetail && (
+            <div className="absolute inset-0 z-50 bg-slate-950/90 backdrop-blur-xl border border-white/10 rounded-[3rem] p-10 flex flex-col animate-in zoom-in-95 duration-300">
+              <button 
+                onClick={() => setActiveDetail(null)}
+                className="absolute top-8 right-8 p-2 hover:bg-white/10 rounded-full transition-colors"
+              >
+                <span className="text-white text-2xl font-black">×</span>
+              </button>
+
+              <h2 className="text-3xl font-black uppercase tracking-tighter text-white mb-2">
+                {detailChartType === 'categorical' ? 'Categorical Analysis' : 'ALE Plot'}: {' '}
+                {activeDetail.name.replace(/_/g, ' ')} 
+                ({(activeDetail.value * 100).toFixed(1)}%)
+              </h2>
+
+              <div className="grow border border-white/5 rounded-3xl p-6 bg-slate-900/50 relative min-h-[420px]">
+                {isDetailLoading ? (
+                  <div className="flex items-center justify-center h-full text-slate-500 font-mono text-sm uppercase tracking-widest">
+                    Loading Data...
+                  </div>
+                ) : (detailChartData && isChartReady) ? (
+                  <div className="h-full min-h-[360px] w-full">
+                    <ResponsiveContainer width="100%" height="100%" minHeight={360}>
+                      {detailChartType === 'categorical' ? (
+                        <BarChart data={detailChartData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#ffffff05" vertical={false} />
+                          <XAxis dataKey="x" stroke="#475569" fontSize={12} tickLine={false} axisLine={false} />
+                          <YAxis stroke="#475569" fontSize={12} tickLine={false} axisLine={false} domain={['auto', 'auto']} />
+                          <Tooltip 
+                            cursor={{ fill: '#ffffff05' }} 
+                            contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e293b', borderRadius: '1rem' }} 
+                          />
+                          <Bar dataKey="y" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      ) : (
+                        <AreaChart data={detailChartData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
+                          <defs>
+                            <linearGradient id="alePositiveFill" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#22c55e" stopOpacity={0.35}/>
+                              <stop offset="95%" stopColor="#22c55e" stopOpacity={0.05}/>
+                            </linearGradient>
+                            <linearGradient id="aleNegativeFill" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#ef4444" stopOpacity={0.35}/>
+                              <stop offset="95%" stopColor="#ef4444" stopOpacity={0.05}/>
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#ffffff05" vertical={false} />
+                          <XAxis dataKey="x" type="number" domain={['dataMin', 'dataMax']} stroke="#475569" fontSize={12} tickLine={false} axisLine={false} />
+                          <YAxis stroke="#475569" fontSize={12} tickLine={false} axisLine={false} />
+                          <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="4 4" />
+                          <Tooltip 
+                            contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e293b', borderRadius: '1rem' }} 
+                          />
+                          <Area 
+                            type="monotone" 
+                            dataKey="yPos" 
+                            stroke="#22c55e"
+                            fill="url(#alePositiveFill)" 
+                            strokeWidth={3} 
+                          />
+                          <Area
+                            type="monotone"
+                            dataKey="yNeg"
+                            stroke="#ef4444"
+                            fill="url(#aleNegativeFill)"
+                            strokeWidth={3}
+                          />
+                        </AreaChart>
+                      )}
+                    </ResponsiveContainer>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-center h-full text-slate-600 font-mono text-sm">
+                    No data available
+                  </div>
+                )}
               </div>
             </div>
           )}

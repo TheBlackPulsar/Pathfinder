@@ -62,6 +62,8 @@ const DecisionLogicView = ({ judgeCandidates }) => {
   const [sample, setSample] = useState(null);
   const [shap, setShap] = useState(null);
   const [explainLocal, setExplainLocal] = useState(null);
+  const [anchors, setAnchors] = useState(null);
+  const [activeExplainTab, setActiveExplainTab] = useState('anchors');
   const [isLoading, setIsLoading] = useState(false);
 
   const allCandidates = judgeCandidates ? Object.values(judgeCandidates).flat().slice(0, 25) : [];
@@ -150,12 +152,18 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
 
     const nodeY = currentY + (leavesCount * NODE_SPACING) / 2;
 
+    const cleanedText = node.text.replace('value:', '').replace(/[[]]/g, '').trim();
+    const parsedValue = Number(cleanedText);
+    const outcomeText = Number.isFinite(parsedValue)
+      ? `${(parsedValue * 100).toFixed(1)}%`
+      : cleanedText;
+
     nodes.push({
       id: currentPathId,
       type: isOutcome ? 'outcome' : 'condition',
       position: { x: (level + 1) * 350, y: nodeY },
       data: { 
-        text: node.text.replace('value:', '').replace(/[[]]/g, ''),
+        text: isOutcome ? outcomeText : cleanedText,
         isActive: isActive
       },
       draggable: false,
@@ -195,13 +203,15 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
     try {
       setSample(inputData);
       const queryPath = `?model_type=${targetLevel}&part_id=${partId}`;
-      // Fetch both explanations together so SHAP bars and tree view stay synchronized to the same sample.
-      const [shapRes, anchorRes] = await Promise.all([
+      // Fetch explanation artifacts together so all explainability panes stay in sync for the same sample.
+      const [shapRes, localRes, anchorRes] = await Promise.all([
         fetch(`${API_BASE}/shap_values${queryPath}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(inputData) }),
-        fetch(`${API_BASE}/explainlocal${queryPath}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(inputData) })
+        fetch(`${API_BASE}/explainlocal${queryPath}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(inputData) }),
+        fetch(`${API_BASE}/explain_anchors${queryPath}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(inputData) })
       ]);
       setShap(await shapRes.json());
-      setExplainLocal(await anchorRes.json());
+      setExplainLocal(await localRes.json());
+      setAnchors(await anchorRes.json());
     } catch (err) { console.error(err); } finally { setIsLoading(false); }
   }, []);
 
@@ -310,32 +320,96 @@ const traverse = (children, parentId, level, yOffset, parentIsActive = false) =>
                 </div>
               </div>
 
-              <div className="bg-slate-900/60 border border-white/10 rounded-[3rem] shadow-2xl overflow-hidden relative min-h-150">
-                <div className="absolute top-8 left-10 z-10 flex items-center gap-3">
-                   <Network size={20} className="text-blue-400" />
-                   <span className="text-[10px] font-black uppercase text-slate-400 tracking-widest leading-none">Decision Tree</span>
+              <div className="bg-slate-900/40 border border-white/5 p-8 rounded-[2.5rem] backdrop-blur-xl shadow-xl relative overflow-hidden min-h-150">
+                <div className="flex items-center justify-between mb-6">
+                  <div className="flex items-center gap-3">
+                    <Network size={18} className="text-blue-400" />
+                    <span className="text-[10px] font-black uppercase text-slate-400 tracking-widest leading-none">Local Explanations</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setActiveExplainTab('anchors')}
+                      className={`px-3 py-1.5 rounded-full border text-[10px] font-black uppercase tracking-widest transition-all ${
+                        activeExplainTab === 'anchors'
+                          ? 'border-blue-500/40 bg-blue-600/20 text-blue-200'
+                          : 'border-white/10 bg-slate-950/40 text-slate-500 hover:text-slate-300'
+                      }`}
+                    >
+                      Anchors
+                    </button>
+                    <button
+                      onClick={() => setActiveExplainTab('tree')}
+                      className={`px-3 py-1.5 rounded-full border text-[10px] font-black uppercase tracking-widest transition-all ${
+                        activeExplainTab === 'tree'
+                          ? 'border-blue-500/40 bg-blue-600/20 text-blue-200'
+                          : 'border-white/10 bg-slate-950/40 text-slate-500 hover:text-slate-300'
+                      }`}
+                    >
+                      Decision Tree
+                    </button>
+                  </div>
                 </div>
-                
-                <div className="h-150 w-full">
-                  <ReactFlow
-                    nodes={flowNodes}
-                    edges={flowEdges}
-                    nodeTypes={nodeTypes}
-                    fitView
-                    fitViewOptions={{ 
-                      padding: 0.25,
-                      includeHiddenNodes: false
-                    }}
-                    nodesDraggable={false}
-                    panOnDrag={false}
-                    zoomOnScroll={false}
-                    zoomOnPinch={false}
-                    colorMode="dark"
-                    proOptions={{ hideAttribution: true }}
-                  >
-                    <Background color="#020617" gap={30} size={1} />
-                  </ReactFlow>
-                </div>
+
+                {activeExplainTab === 'anchors' ? (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-3 gap-3">
+                      <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
+                        <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">Prediction</div>
+                        <div className="text-sm font-black text-white mt-1">{anchors?.prediction ?? '-'}</div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
+                        <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">Confidence</div>
+                        <div className="text-sm font-black text-white mt-1">
+                          {typeof anchors?.confidence === 'number' ? `${(anchors.confidence * 100).toFixed(1)}%` : '-'}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
+                        <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">Coverage</div>
+                        <div className="text-sm font-black text-white mt-1">
+                          {typeof anchors?.coverage === 'number' ? `${(anchors.coverage * 100).toFixed(1)}%` : '-'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 max-h-[26rem] overflow-y-auto pr-2 custom-scrollbar">
+                      {(anchors?.anchors || []).length === 0 ? (
+                        <div className="text-[11px] font-mono text-slate-500">No anchors available for this sample.</div>
+                      ) : (
+                        anchors.anchors.map((rule, idx) => (
+                          <div key={`${rule.feature}-${idx}`} className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
+                            <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold mb-1">
+                              Rule {idx + 1} - Weight {typeof rule.importance === 'number' ? `${(rule.importance * 100).toFixed(1)}%` : '-'}
+                            </div>
+                            <div className="text-sm font-mono text-slate-200">
+                              {rule.feature} {rule.condition}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="h-150 w-full">
+                    <ReactFlow
+                      nodes={flowNodes}
+                      edges={flowEdges}
+                      nodeTypes={nodeTypes}
+                      fitView
+                      fitViewOptions={{ 
+                        padding: 0.25,
+                        includeHiddenNodes: false
+                      }}
+                      nodesDraggable={false}
+                      panOnDrag={false}
+                      zoomOnScroll={false}
+                      zoomOnPinch={false}
+                      colorMode="dark"
+                      proOptions={{ hideAttribution: true }}
+                    >
+                      <Background color="#020617" gap={30} size={1} />
+                    </ReactFlow>
+                  </div>
+                )}
               </div>
             </>
           )}

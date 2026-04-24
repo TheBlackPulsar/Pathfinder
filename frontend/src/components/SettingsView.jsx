@@ -19,7 +19,9 @@ const SettingsView = ({
   isSaving, 
   showSuccess,
   isTraining,
+  trainingProgress = 0,
   handleTrainModel,
+  generationProgress = 0,
   complianceYaml,
   setComplianceYaml={setComplianceYaml},
   handleConfigChange,
@@ -45,8 +47,32 @@ const SettingsView = ({
     return partData ? partData.part_name : `part_${currentPartId}`;
   }, [currentPartId, data]);
 
+  const showBusyOverlay = isGenerating || isTraining;
+  const busyLabel = isTraining ? "Training model..." : "Generating dataset...";
+  const busyProgress = isTraining ? trainingProgress : generationProgress;
+
   return (
-    <div className="animate-in fade-in zoom-in-95 duration-1000">
+    <div className="animate-in fade-in zoom-in-95 duration-1000 relative">
+      {showBusyOverlay && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center px-6">
+          <div className="w-full max-w-xl bg-slate-900/80 border border-white/10 rounded-3xl p-8 shadow-2xl">
+            <div className="flex items-center gap-3 mb-4">
+              <Loader2 className="animate-spin text-blue-400" size={20} />
+              <h3 className="text-white font-bold tracking-wide uppercase text-xs">{busyLabel}</h3>
+            </div>
+
+            <div className="h-3 bg-slate-800 rounded-full overflow-hidden border border-white/5">
+              <div
+                className="h-full bg-blue-500 transition-all duration-300"
+                style={{ width: `${Math.max(5, busyProgress)}%` }}
+              />
+            </div>
+            <div className="mt-3 text-right text-[10px] font-mono uppercase tracking-widest text-slate-400">
+              {Math.round(busyProgress)}%
+            </div>
+          </div>
+        </div>
+      )}
       
       <div className="animate-in fade-in duration-700">
         <div className="sticky top-0 z-40 pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
@@ -84,6 +110,13 @@ const SettingsView = ({
               {isGenerating ? <Loader2 className="animate-spin" size={18} /> : <RefreshCcw size={18} className="group-hover:rotate-180 transition-transform duration-700" />}
               <span className="uppercase tracking-widest text-[10px]">{isGenerating ? 'Generating...' : 'Generate Dataset'}</span>
             </button>
+            {isGenerating && (
+              <div className="mt-4">
+                <div className="h-2 bg-slate-800 rounded-full overflow-hidden border border-white/5">
+                  <div className="h-full bg-blue-500 transition-all duration-300" style={{ width: `${Math.max(5, generationProgress)}%` }} />
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="bg-slate-900/40 p-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 backdrop-blur-md flex flex-col justify-between">
@@ -125,6 +158,13 @@ const SettingsView = ({
               {isTraining ? <Loader2 className="animate-spin" size={18} /> : <Cpu size={18} className="group-hover:scale-110 transition-transform" />}
               <span className="uppercase tracking-widest text-[10px]">{isTraining ? 'Training...' : 'Train Models'}</span>
             </button>
+            {isTraining && (
+              <div className="mt-4">
+                <div className="h-2 bg-slate-800 rounded-full overflow-hidden border border-white/5">
+                  <div className="h-full bg-blue-500 transition-all duration-300" style={{ width: `${Math.max(5, trainingProgress)}%` }} />
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="bg-slate-900/40 p-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 backdrop-blur-md flex flex-col justify-between">

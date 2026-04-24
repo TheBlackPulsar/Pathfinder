@@ -3,7 +3,12 @@ import numpy as np
 import random
 import os
 
-def run_data_generation(n_parts=5, suppliers_per_part=1000):
+def run_data_generation(n_parts=5, suppliers_per_part=1000, progress_callback=None):
+    def _progress(percent, message):
+        if progress_callback:
+            progress_callback(int(percent), message)
+
+    _progress(2, "Initializing dataset generation")
     total_rows = n_parts * suppliers_per_part
 
     current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -19,9 +24,11 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
     if not all(os.path.exists(p) for p in [names_path, cities_path, gpi_path]):
         raise FileNotFoundError("Checke deine Pfade: Eine der CSV-Dateien fehlt!")
 
+    _progress(8, "Loading supplier names")
     with open(names_path, 'r', encoding='utf-8') as f:
         all_names = [line.strip() for line in f if line.strip() and line.strip().lower() != "supplier_name"]
 
+    _progress(18, "Preparing country risk source data")
     gpi_df = pd.read_csv(gpi_path)
     gpi_df['Country_Match'] = gpi_df['Country'].str.strip().str.lower()
     gpi_clean = gpi_df.groupby('Country_Match')['Overall Scores'].mean().reset_index()
@@ -30,6 +37,7 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
     gpi_clean.loc[gpi_clean['Overall Scores'] <= 0.1, 'Overall Scores'] = 5.0
     gpi_clean['country_risk'] = np.clip(np.round((gpi_clean['Overall Scores'] - 1) / 4, 4), 0, 1)
 
+    _progress(28, "Sampling supplier geolocations")
     cities_df = pd.read_csv(cities_path, usecols=['city', 'country', 'lat', 'lng'])
     country_mapping = {
         "united states": "united states of america", 
@@ -42,7 +50,6 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
     
     coords_sample = cities_df.sample(n=total_rows, replace=True).reset_index(drop=True)
 
-    weights = {'price': 0.3, 'reliability': 0.45, 'lead_time': 0.1, 'country_risk': 0.35}
     data = []
 
     for i in range(total_rows):
@@ -63,11 +70,6 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
         discount_percent = np.clip(0.05 + (c_risk * 0.1) - (reliability - 0.65) * 0.1 + np.random.uniform(-0.02, 0.05), 0.02, 0.15)
         discount_threshold = random.choice([500, 1000, 1500, 2500, 5000])
 
-        supplier_quality_score = (reliability * weights['reliability']) + \
-                                 ((1 - (price/1000)) * weights['price']) + \
-                                 ((1 - c_risk) * weights['country_risk']) + \
-                                 ((1 - (lead_time/60)) * weights['lead_time'])
-
         data.append({
             "part_id": part_id + 1,
             "part_name": current_part_name,
@@ -83,15 +85,20 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000):
             "country": current_geo['country'],
             "lat": current_geo['lat'],
             "lng": current_geo['lng'],
-            # Threshold is tuned to keep class balance usable for downstream model training.
-            "is_good_supplier": 1 if supplier_quality_score > 0.48 else 0,
             "discount_threshold": discount_threshold,
             "discount_percent": round(discount_percent, 4)
         })
 
+        if i % 100 == 0 or i == total_rows - 1:
+            row_progress = 28 + int(((i + 1) / total_rows) * 62)
+            _progress(row_progress, f"Generating rows ({i + 1}/{total_rows})")
+
+    _progress(94, "Shuffling generated data")
     df = pd.DataFrame(data)
     df = df.sample(frac=1).reset_index(drop=True)
+    _progress(98, "Writing CSV file")
     df.to_csv(output_path, index=False, encoding='utf-8')
+    _progress(100, "Dataset generation completed")
     return f"Erfolg: {len(df)} Zeilen mit echten Namen aus CSV generiert."
 
 if __name__ == "__main__":

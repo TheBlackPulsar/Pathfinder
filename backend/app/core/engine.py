@@ -2,6 +2,7 @@ import pandas as pd
 import numpy as np
 import joblib
 import os
+import re
 import warnings
 from sklearn.ensemble import RandomForestClassifier
 from tqdm import tqdm
@@ -83,33 +84,59 @@ class SupplyChainAI:
     def _load_model(self, path):
         return joblib.load(path) if os.path.exists(path) else None
 
-    def train(self, csv_path):
+    def train(self, csv_path, progress_callback=None):
+        def _progress(percent, message):
+            if progress_callback:
+                progress_callback(int(percent), message)
+
+        _progress(2, "Loading training dataset")
         print("\n--- Starte KI-Training Pipeline (Per Part-ID) ---")
         print("\n--- Schritt 1/2: Lokales Scout Training... ---")
         
         df_main = pd.read_csv(csv_path)
         df_main = self._prepare_scout_features(df_main)
         unique_parts = df_main['part_id'].unique()
+        total_parts = max(len(unique_parts), 1)
+
+        def _norm_smaller_is_better(value, min_val, max_val):
+            if max_val <= min_val:
+                return 0.0
+            scaled = (float(value) - min_val) / (max_val - min_val)
+            return float(np.clip(1.0 - scaled, 0.0, 1.0))
+
+        def _norm_bigger_is_better(value, min_val, max_val):
+            if max_val <= min_val:
+                return 0.0
+            scaled = (float(value) - min_val) / (max_val - min_val)
+            return float(np.clip(scaled, 0.0, 1.0))
+
+        def calculate_scout_label(row):
+            if not self.is_compliant(row):
+                return 0
+
+            preference_score = np.mean([
+                _norm_smaller_is_better(row.get('co2_per_unit', 50), 2, 50),
+                _norm_smaller_is_better(row.get('country_risk', 1), 0, 1),
+                _norm_smaller_is_better(row.get('reliability', 1), 0, 1),
+                _norm_smaller_is_better(row.get('discount_threshold', 5000), 500, 5000),
+                _norm_smaller_is_better(row.get('lead_time_days', 60), 3, 60),
+                _norm_smaller_is_better(row.get('price', 1000), 50, 1000),
+                _norm_smaller_is_better(row.get('tech_stack_score', 1.0), 0.1, 1.0),
+                _norm_bigger_is_better(row.get('discount_percent', 0.02), 0.02, 0.15),
+            ])
+
+            return 1 if preference_score >= 0.55 else 0
         
         self.scout_models = {} 
         scout_matrices = {}
 
-        for p_id in tqdm(unique_parts, desc="\nTraining Scout-Modelle", unit="part"):
+        _progress(8, "Training scout models")
+        for idx, p_id in enumerate(tqdm(unique_parts, desc="\nTraining Scout-Modelle", unit="part")):
             df_part = df_main[df_main['part_id'] == p_id].copy()
-            
-            df_part = df_main[df_main['part_id'] == p_id].copy()
-            
-            def calculate_balanced_label(row):
-                if not self.is_compliant(row):
-                    return 0
-                risk_score = (1 - row['country_risk']) * 0.45
-                price_score = (1 - (row['price'] / 1000)) * 0.25
-                discount_bonus = (row.get('discount_percent', 0) * 0.2) + \
-                                (0.1 if row.get('discount_threshold', 5000) <= 1000 else 0)
-                rel_score = row['reliability'] * 0.15
-                co2_score = (1 - (row['co2_per_unit'] / 50)) * 0.05
-                total = risk_score + price_score + rel_score + co2_score + discount_bonus
-                return 1 if total > 0.65 else 0
+            df_part['is_good_supplier'] = df_part.apply(
+                calculate_scout_label,
+                axis=1
+            )
 
             balanced_data = []
             for _ in range(2000):
@@ -121,9 +148,11 @@ class SupplyChainAI:
                     'country_risk': np.random.uniform(0.0, 0.9),
                     'co2_per_unit': np.random.uniform(5, 45),
                     'tech_stack_score': np.random.uniform(0.1, 1.0),
-                    'norm_system': np.random.choice(["ISO_Metric", "ANSI_Imperial"], p=[0.7, 0.3]) 
+                    'norm_system': np.random.choice(["ISO_Metric", "ANSI_Imperial"], p=[0.7, 0.3]),
+                    'discount_threshold': np.random.choice([500, 1000, 1500, 2500, 5000]),
+                    'discount_percent': np.random.uniform(0.02, 0.15)
                 }
-                res['is_good_supplier'] = calculate_balanced_label(res)
+                res['is_good_supplier'] = calculate_scout_label(res)
                 balanced_data.append(res)
             
             df_balanced = pd.DataFrame(balanced_data)
@@ -147,9 +176,17 @@ class SupplyChainAI:
 
             cm = confusion_matrix(y_test_s, model.predict(X_test_s)).tolist()
             scout_matrices[int(p_id)] = cm
+            _progress(8 + int(((idx + 1) / total_parts) * 58), f"Scout model trained for part {int(p_id)}")
 
+        _progress(68, "Generating judge training dataset")
         print("\n--- Schritt 2/2: Globales Judge Training... ---\n")
-        expert_df = self._generate_expert_dataset(df_main, iterations=5000)
+        expert_df = self._generate_expert_dataset(
+            df_main,
+            iterations=5000,
+            progress_callback=_progress,
+            progress_start=68,
+            progress_end=86
+        )
     
         balance = expert_df['target'].value_counts(normalize=True)
         print(f"\n--- Klassen-Verteilung im Judge-Training ---")
@@ -174,8 +211,10 @@ class SupplyChainAI:
         
         X_train_j, X_test_j, y_train_j, y_test_j = train_test_split(X_j, y_j, test_size=0.2, random_state=42)
         self.judge_model.fit(X_train_j, y_train_j)
+        _progress(92, "Fitting judge model")
 
         cv_scores = cross_val_score(self.judge_model, X_j, y_j, cv=5, scoring='accuracy')
+        _progress(96, "Evaluating model cross-validation")
         
         print(f"\nScores der 5 Folds: {np.round(cv_scores, 3)}")
         print(f"\nDurchschnittliche Accuracy: {cv_scores.mean():.2%}")
@@ -189,6 +228,7 @@ class SupplyChainAI:
             "judge": judge_cm
         }
         joblib.dump(metrics_to_save, f"{self.model_dir}/metrics.pkl")
+        _progress(100, "Training completed")
         
         return f"{len(unique_parts)} Scout-Modelle & Judge erfolgreich trainiert."
 
@@ -215,7 +255,11 @@ class SupplyChainAI:
         
         return df_ready
 
-    def _generate_expert_dataset(self, df_full, iterations):
+    def _generate_expert_dataset(self, df_full, iterations, progress_callback=None, progress_start=0, progress_end=100):
+        def _progress(percent, message):
+            if progress_callback:
+                progress_callback(int(percent), message)
+
         n_rows = len(df_full)
         expert_rows = []
         MARGIN = 0.05
@@ -223,6 +267,7 @@ class SupplyChainAI:
         score_history = []
         moving_offset = 0.0
         
+        total_batches = max(iterations // 10, 1)
         for iteration in tqdm(range(iterations // 10), desc="Training Judge-Modell", unit="batch"):
             indices = np.random.choice(n_rows, size=(10, 15))
             batch_scores = []
@@ -264,6 +309,9 @@ class SupplyChainAI:
                 
                 target = 1 if final_score > 0.5 else 0
                 expert_rows.append({**f, 'target': target})
+
+            pct = progress_start + int(((iteration + 1) / total_batches) * (progress_end - progress_start))
+            _progress(pct, f"Building judge dataset batch {iteration + 1}/{total_batches}")
                 
         return pd.DataFrame(expert_rows)
 
@@ -727,62 +775,108 @@ class SupplyChainAI:
             "status": "trustworthy" if fidelity_r2 > 0.7 else "unstable"
         }
     
-    def get_anchor_explanation(self, input_df, model_type="scout", part_id=1):
+    def _get_representative_background(self, model_type, part_id, n_samples=200):
+        if not os.path.exists(self.data_path):
+            return None
+
+        df = pd.read_csv(self.data_path)
+        df = self._prepare_scout_features(df)
+
         if model_type == "scout":
-            model_obj = self.scout_models.get(int(part_id))
-            features = self.scout_features
+            df_subset = df[df["part_id"] == int(part_id)]
+            if df_subset.empty:
+                df_subset = df
         else:
-            model_obj = self.judge_model
-            features = self.judge_features
+            df_subset = df
+
+        if df_subset.empty:
+            return None
+
+        if len(df_subset) > n_samples:
+            return df_subset.sample(n_samples, random_state=42)
+        return df_subset
+
+    def get_anchor_explanation(self, input_df, model_type="scout", part_id=1):
+        features = list(self.scout_features) if model_type == "scout" else list(self.judge_features)
+
+        if model_type == "scout":
+            prepared_df = self._prepare_scout_features(input_df.copy())
+        else:
+            prepared_df = input_df.copy()
+
+        for feature in features:
+            if feature not in prepared_df.columns:
+                prepared_df[feature] = 0.0
+
+        model = self.scout_models.get(int(part_id)) if model_type == "scout" else self.judge_model
+        if model is None:
+            raise ValueError(f"Model for {model_type} (Part {part_id}) could not be loaded.")
+
+        bg_data = self._get_representative_background(model_type, part_id, n_samples=2500)
+        if bg_data is None or bg_data.empty:
+            raise ValueError("Background data could not be generated.")
+
+        min_vals = bg_data[features].values.min(axis=0)
+        max_vals = bg_data[features].values.max(axis=0)
 
         def predict_fn(x):
-            df_temp = pd.DataFrame(x, columns=features)
+            if x.ndim == 1:
+                x = x.reshape(1, -1)
+            x_clipped = np.clip(x, min_vals, max_vals)
+            df = pd.DataFrame(x_clipped, columns=features)
+
             if model_type == "scout":
-                df_temp['part_id'] = int(part_id)
-                preds, _ = self.predict_scout(df_temp)
-                return (preds > 0.90).astype(int)
-            else:
-                return model_obj.predict(df_temp)
+                df["part_id"] = int(part_id)
+                probs = np.array(self.predict_scout(df), dtype=float).flatten()
+                return (probs >= 0.5).astype(int)
 
-        explainer = AnchorTabular(predict_fn, features)
-        
-        bg_data = self._get_background_data()
-        
-        if bg_data is not None:
-            explainer.fit(bg_data[features].values)
-        else:
-            noise = np.random.normal(0, 0.1, (500, len(features)))
-            synthetic_bg = input_df[features].values + noise
-            explainer.fit(synthetic_bg) 
+            if hasattr(model, "predict_proba"):
+                probs = model.predict_proba(df)[:, 1]
+                return (probs >= 0.5).astype(int)
+            return np.array(model.predict(df)).astype(int).flatten()
 
-        instance = input_df[features].values[0].reshape(1, -1)
-        explanation = explainer.explain(instance, threshold=0.95)
-        
-        prec_val = float(explanation.precision)
-        
-        anchors = explanation.anchor
-        logic_tree = [f"Anchor Rule (Precision: {prec_val:.2f}):"]
-        logic_tree.extend([f"IF {rule}" for rule in anchors])
+        explainer = AnchorTabular(predict_fn, feature_names=features, dtype='float32')
+        data_values = bg_data[features].values.astype('float32')
+        explainer.fit(data_values)
 
-        critical_thresholds = []
-        if prec_val < 0.90:
-            critical_thresholds.append(
-                f"Current prediction is unstable. Precision {prec_val*100:.1f}%"
-            )
-        
+        X = prepared_df[features].values.astype('float32')
+
+        exp = explainer.explain(X[0], threshold=0.70)
+
         if model_type == "scout":
-            temp_df = input_df[features].copy()
-            temp_df['part_id'] = int(part_id)
-            current_prob, _ = self.predict_scout(temp_df)
-            current_prob = float(current_prob[0])
+            temp_df = prepared_df[features].copy()
+            temp_df["part_id"] = int(part_id)
+            prob = np.array(self.predict_scout(temp_df), dtype=float).flatten()[0]
+            current_prob = float(prob)
         else:
-            raw_prob = model_obj.predict_proba(input_df[features])[0][1] if hasattr(model_obj, "predict_proba") else model_obj.predict(input_df[features])[0]
-            current_prob = float(raw_prob)
+            if hasattr(model, "predict_proba"):
+                current_prob = float(model.predict_proba(prepared_df[features])[0][1])
+            else:
+                current_prob = float(model.predict(prepared_df[features])[0])
+
+        return self._format_anchor_response(exp, current_prob)
+
+    def _format_anchor_response(self, explanation, prob):
+        anchors = []
+        raw_rules = explanation.anchor if hasattr(explanation, "anchor") else []
+        rule_count = max(len(raw_rules), 1)
+        for rule in raw_rules:
+            match = re.match(r"^\s*(.+?)\s*(<=|>=|<|>|==|=|!=)\s*(.+?)\s*$", str(rule))
+            anchors.append({
+                "rule": str(rule),
+                "feature": match.group(1).strip() if match else str(rule).strip(),
+                "condition": f"{match.group(2).strip()} {match.group(3).strip()}" if match else "active",
+                "importance": round(1.0 / rule_count, 3)
+            })
+
+        precision = explanation.precision if hasattr(explanation, "precision") else None
+        coverage = explanation.coverage if hasattr(explanation, "coverage") else None
 
         return {
-            "logic_tree": logic_tree,
-            "critical_thresholds": critical_thresholds,
-            "confidence_score": round(current_prob, 4),
-            "is_robust": bool(prec_val > 0.90),
-            "part_id": int(part_id)
+            "prediction": "Approved" if prob >= 0.5 else "Rejected",
+            "prediction_label": int(prob >= 0.5),
+            "confidence": round(prob, 4),
+            "precision": round(float(precision), 4) if precision is not None else None,
+            "coverage": round(float(coverage), 4) if coverage is not None else None,
+            "anchors": anchors
         }

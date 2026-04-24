@@ -6,6 +6,7 @@ import os
 import joblib
 import shutil
 import yaml
+import threading
 from pydantic import BaseModel
 import traceback
 
@@ -14,6 +15,23 @@ ai = SupplyChainAI()
 DATA_FILE = "supply_chain_data.csv"
 SETTINGS_FILE = "app/core/settings.yaml"
 SETTINGS_DEFAULT_FILE = "app/core/settings_default.yaml"
+_progress_lock = threading.Lock()
+_operation_progress = {
+    "train": {"state": "idle", "progress": 0, "message": "Idle"},
+    "generate_data": {"state": "idle", "progress": 0, "message": "Idle"}
+}
+
+def _set_operation_progress(operation: str, state: str, progress: int, message: str):
+    with _progress_lock:
+        _operation_progress[operation] = {
+            "state": state,
+            "progress": int(max(0, min(100, progress))),
+            "message": message
+        }
+
+def _get_operation_progress(operation: str):
+    with _progress_lock:
+        return _operation_progress.get(operation, {"state": "unknown", "progress": 0, "message": "Unknown operation"}).copy()
 
 class Settings(BaseModel):
     default_order_quantity: int
@@ -27,9 +45,15 @@ def train_route():
     if not os.path.exists(DATA_FILE):
         raise HTTPException(status_code=404, detail="CSV nicht gefunden")
     try:
-        msg = ai.train(DATA_FILE)
+        _set_operation_progress("train", "running", 1, "Starting model training")
+        msg = ai.train(
+            DATA_FILE,
+            progress_callback=lambda p, m: _set_operation_progress("train", "running", p, m)
+        )
+        _set_operation_progress("train", "completed", 100, "Training completed")
         return {"status": "success", "message": msg}
     except Exception as e:
+        _set_operation_progress("train", "error", 100, f"Training failed: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Training fehlgeschlagen: {str(e)}")
 
 @router.post("/optimize")
@@ -60,10 +84,21 @@ def evaluate_route(suppliers: list = Body(...)):
 @router.post("/generate_data")
 def generate_data():
     try:
-        msg = run_data_generation()
+        _set_operation_progress("generate_data", "running", 1, "Starting data generation")
+        msg = run_data_generation(
+            progress_callback=lambda p, m: _set_operation_progress("generate_data", "running", p, m)
+        )
+        _set_operation_progress("generate_data", "completed", 100, "Dataset generation completed")
         return {"status": "success", "message": msg}
     except Exception as e:
+        _set_operation_progress("generate_data", "error", 100, f"Data generation failed: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Fehler bei der Datengenerierung: {str(e)}")
+
+@router.get("/progress/{operation}")
+def operation_progress(operation: str):
+    if operation not in ["train", "generate_data"]:
+        raise HTTPException(status_code=404, detail="Operation nicht gefunden")
+    return {"status": "success", "operation": operation, **_get_operation_progress(operation)}
 
 @router.post("/shap_values")
 def shap_route(data: dict, model_type: str = "scout", part_id: int = 1):
@@ -87,6 +122,22 @@ def local_explanation_route(data: dict, model_type: str = "scout", part_id: int 
         return explanation
     except Exception as e:
         print(f"ERROR in /explain-local: {str(e)}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+    
+@router.post("/explain_anchors")
+def anchor_explanation_route(data: dict, model_type: str = "scout", part_id: int = 1):
+    try:
+        if model_type not in ["scout", "judge"]:
+            raise HTTPException(status_code=400, detail="model_type must be 'scout' or 'judge'")
+
+        input_df = pd.DataFrame([data])
+        explanation = ai.get_anchor_explanation(input_df, model_type, part_id=part_id)
+        return explanation
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"ERROR in /explain_anchors: {str(e)}")
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
     
