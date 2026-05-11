@@ -1,4 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+// Feature importance + confusion matrix + optional ALE/categorical drill-down (cached queries).
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis,
   CartesianGrid, Tooltip, BarChart, Bar, ReferenceLine } from 'recharts';
 import { 
@@ -6,58 +8,102 @@ import {
   Zap, ShieldCheck, Award, ChevronDown, ChevronRight, X 
 } from 'lucide-react';
 
-const API_BASE = "http://localhost:8000/api/v1";
+import { API_V1_BASE } from '../lib/apiConfig';
 
 const ModelInsightsView = ({ availablePartIds = [] }) => {
   const [modelType, setModelType] = useState('scout');
   const [selectedPart, setSelectedPart] = useState(availablePartIds[0] || 1);
   const [showModeSelector, setShowModeSelector] = useState(false);
-  const [importanceData, setImportanceData] = useState(null);
-  const [cmData, setCmData] = useState(null);
-  const [isLoading, setIsLoading] = useState(false);
   const [activeDetail, setActiveDetail] = useState(null);
-  const [isDetailLoading, setIsDetailLoading] = useState(false);
-  const [detailChartData, setDetailChartData] = useState(null);
-  const [detailChartType, setDetailChartType] = useState(null);
   const [isChartReady, setIsChartReady] = useState(false);
   
   const selectorRef = useRef(null);
 
   useEffect(() => {
     if (availablePartIds.length > 0 && !availablePartIds.includes(selectedPart)) {
-      // Prevent stale part selections when available models change after retraining/data refresh.
-      setSelectedPart(availablePartIds[0]);
+      setSelectedPart(availablePartIds[0]); // e.g. scout models list shrinks after retrain
     }
   }, [availablePartIds, selectedPart]);
 
-  useEffect(() => {
-    const fetchData = async () => {
-      setIsLoading(true);
-      try {
-        // Judge is global in the backend; only scout endpoints are partitioned by part_id.
-        const partParam = modelType === 'scout' ? `&part_id=${selectedPart}` : '';
-        const [impRes, cmRes] = await Promise.all([
-            fetch(`${API_BASE}/feature_importance?model_type=${modelType}${partParam}`),
-            fetch(`${API_BASE}/confusion_matrix?model_type=${modelType}${partParam}`)
-        ]);
-        
-        const impJson = await impRes.json();
-        const cmJson = await cmRes.json();
+  const partQueryParam = modelType === 'scout' ? `&part_id=${selectedPart}` : '';
 
-        setImportanceData(
-          Object.entries(impJson)
-            .map(([name, value]) => ({ name, value }))
-            .sort((a, b) => b.value - a.value)
-        );
-        setCmData(cmJson);
-      } catch (err) { 
-        console.error("Analytics Fetch Error:", err); 
-      } finally { 
-        setIsLoading(false); 
-      }
-    };
-    fetchData();
-  }, [modelType, selectedPart]);
+  const importanceQuery = useQuery({
+    queryKey: ['feature_importance', modelType, selectedPart],
+    queryFn: async () => {
+      const res = await fetch(`${API_V1_BASE}/feature_importance?model_type=${modelType}${partQueryParam}`);
+      if (!res.ok) throw new Error('feature_importance failed');
+      return res.json();
+    },
+    staleTime: 30 * 60 * 1000,
+  });
+
+  const cmQuery = useQuery({
+    queryKey: ['confusion_matrix', modelType, selectedPart],
+    queryFn: async () => {
+      const res = await fetch(`${API_V1_BASE}/confusion_matrix?model_type=${modelType}${partQueryParam}`);
+      if (!res.ok) throw new Error('confusion_matrix failed');
+      return res.json();
+    },
+    staleTime: 30 * 60 * 1000,
+  });
+
+  const importanceData = useMemo(() => {
+    const impJson = importanceQuery.data;
+    if (!impJson) return null;
+    return Object.entries(impJson)
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value);
+  }, [importanceQuery.data]);
+
+  const cmData = cmQuery.data ?? null;
+  const isLoading = importanceQuery.isPending || cmQuery.isPending;
+
+  const detailQuery = useQuery({
+    queryKey: ['analysis_data', activeDetail?.name, modelType, selectedPart],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        feature_name: activeDetail.name,
+        model_type: modelType,
+        part_id: selectedPart.toString(),
+      });
+      const response = await fetch(`${API_V1_BASE}/analysis_data?${params.toString()}`);
+      if (!response.ok) throw new Error('analysis_data failed');
+      return response.json();
+    },
+    enabled: !!activeDetail,
+    staleTime: 30 * 60 * 1000,
+  });
+
+  const detailFormatted = useMemo(() => {
+    const json = detailQuery.data;
+    if (!json) {
+      return { detailChartType: null, detailChartData: null };
+    }
+    if (json.type === 'ale' && Array.isArray(json.feature_values) && Array.isArray(json.ale_values)) {
+      const formattedData = json.feature_values.map((val, index) => {
+        const rawY = json.ale_values[index];
+        const y = Array.isArray(rawY) ? Number(rawY[0]) : Number(rawY);
+        return {
+          x: Number(val),
+          y: Number.isFinite(y) ? y : 0,
+          yPos: Number.isFinite(y) && y > 0 ? y : 0,
+          yNeg: Number.isFinite(y) && y < 0 ? y : 0,
+        };
+      });
+      return { detailChartType: 'ale', detailChartData: formattedData };
+    }
+    if (json.type === 'categorical' && Array.isArray(json.categories) && Array.isArray(json.mean_probs)) {
+      const formattedData = json.categories.map((category, index) => ({
+        x: String(category),
+        y: Number(json.mean_probs[index] ?? 0),
+      }));
+      return { detailChartType: 'categorical', detailChartData: formattedData };
+    }
+    return { detailChartType: null, detailChartData: null };
+  }, [detailQuery.data]);
+
+  const { detailChartType, detailChartData } = detailFormatted;
+  const isDetailLoading = detailQuery.isPending;
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -68,59 +114,6 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
-
-  useEffect(() => {
-    if (!activeDetail) return;
-
-    const fetchDetailData = async () => {
-      setIsDetailLoading(true);
-      try {
-        const params = new URLSearchParams({
-          feature_name: activeDetail.name,
-          model_type: modelType,
-          part_id: selectedPart.toString()
-        });
-
-        const response = await fetch(`${API_BASE}/analysis_data?${params.toString()}`);
-        if (!response.ok) throw new Error('Network response was not ok');
-        
-        const json = await response.json();
-
-        if (json.type === 'ale' && Array.isArray(json.feature_values) && Array.isArray(json.ale_values)) {
-          const formattedData = json.feature_values.map((val, index) => {
-            const rawY = json.ale_values[index];
-            const y = Array.isArray(rawY) ? Number(rawY[0]) : Number(rawY);
-            return {
-              x: Number(val),
-              y: Number.isFinite(y) ? y : 0,
-              yPos: Number.isFinite(y) && y > 0 ? y : 0,
-              yNeg: Number.isFinite(y) && y < 0 ? y : 0
-            };
-          });
-          setDetailChartType('ale');
-          setDetailChartData(formattedData);
-        } else if (json.type === 'categorical' && Array.isArray(json.categories) && Array.isArray(json.mean_probs)) {
-          const formattedData = json.categories.map((category, index) => ({
-            x: String(category),
-            y: Number(json.mean_probs[index] ?? 0)
-          }));
-          setDetailChartType('categorical');
-          setDetailChartData(formattedData);
-        } else {
-          setDetailChartType(null);
-          setDetailChartData(null);
-        }
-      } catch (err) {
-        console.error("Detail Fetch Error:", err);
-        setDetailChartType(null);
-        setDetailChartData(null);
-      } finally {
-        setIsDetailLoading(false);
-      }
-    };
-
-    fetchDetailData();
-  }, [activeDetail, modelType, selectedPart]);
 
   useEffect(() => {
     if (activeDetail) {
@@ -137,7 +130,6 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
     const [[tp, fp], [fn, tn]] = cmData.matrix;
     const total = tp + fp + fn + tn;
     const acc = (tp + tn) / total;
-    // Fallback to 0 avoids NaN cascades when a class is absent in sparse evaluation batches.
     const prec = tp / (tp + fp) || 0;
     const rec = tp / (tp + fn) || 0;
     const f1 = 2 * (prec * rec) / (prec + rec) || 0;
@@ -233,7 +225,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
 
       <div className="relative">
         <div className={`grid grid-cols-1 lg:grid-cols-2 gap-10 mt-8 transition-all duration-500 ${isLoading ? 'opacity-30 grayscale blur-[1px]' : 'opacity-100'}`}>
-          <div className="bg-slate-900/30 border border-white/5 p-10 rounded-[3rem] backdrop-blur-xl shadow-2xl flex flex-col h-[calc(100vh-220px)] relative overflow-hidden">
+          <div className="bg-slate-900/30 border border-white/5 p-5 rounded-[3rem] backdrop-blur-xl shadow-2xl flex flex-col h-[calc(100vh-220px)] relative overflow-hidden">
             <h3 className="text-xs font-bold text-slate-400 mb-10 flex items-center gap-3 uppercase tracking-widest">
               <BarChart3 size={16} className="text-blue-500" /> Feature Importance
             </h3>
@@ -263,7 +255,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
             </div>
           </div>
 
-          <div className="bg-slate-900/30 border border-white/5 p-10 rounded-[3rem] backdrop-blur-xl shadow-2xl flex flex-col h-[calc(100vh-220px)] relative overflow-hidden">
+          <div className="bg-slate-900/30 border border-white/5 p-5 rounded-[3rem] backdrop-blur-xl shadow-2xl flex flex-col h-[calc(100vh-220px)] relative overflow-hidden">
             <h3 className="text-xs font-bold text-slate-400 mb-6 flex items-center gap-3 uppercase tracking-widest justify-center shrink-0">
               <Grid3X3 size={16} className="text-emerald-500" /> Confusion Matrix
             </h3>
@@ -275,8 +267,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
                       row.map((value, j) => {
                         const isCorrect = i === j;
                         const maxVal = Math.max(...cmData.matrix.flat());
-                        // Keep a visible baseline so low-frequency cells still communicate class coverage.
-                        const intensity = 0.1 + (value / maxVal) * 0.7;
+                        const intensity = 0.1 + (value / maxVal) * 0.7; // floor so small counts stay visible
                         return (
                           <div key={`${i}-${j}`} className={`aspect-square rounded-3xl border flex flex-col items-center justify-center transition-all duration-700 relative overflow-hidden ${isCorrect ? 'border-emerald-500/20' : value > 0 ? 'border-red-500/20' : 'border-white/5 bg-slate-950/50'}`}>
                             <div className={`absolute inset-0 transition-all duration-1000 ${isCorrect ? 'bg-emerald-500' : 'bg-red-500'}`} style={{ opacity: value > 0 ? intensity : 0 }} />
@@ -322,13 +313,13 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
                 ({(activeDetail.value * 100).toFixed(1)}%)
               </h2>
 
-              <div className="grow border border-white/5 rounded-3xl p-6 bg-slate-900/50 relative min-h-[420px]">
+              <div className="grow border border-white/5 rounded-3xl p-6 bg-slate-900/50 relative min-h-105">
                 {isDetailLoading ? (
                   <div className="flex items-center justify-center h-full text-slate-500 font-mono text-sm uppercase tracking-widest">
                     Loading Data...
                   </div>
                 ) : (detailChartData && isChartReady) ? (
-                  <div className="h-full min-h-[360px] w-full">
+                  <div className="h-full min-h-90 w-full">
                     <ResponsiveContainer width="100%" height="100%" minHeight={360}>
                       {detailChartType === 'categorical' ? (
                         <BarChart data={detailChartData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>

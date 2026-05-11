@@ -1,7 +1,13 @@
-import pandas as pd
-import numpy as np
-import random
+"""Synthetic supply-chain CSV: GPI-derived risk, sampled cities, shuffled output."""
+
 import os
+import random
+
+import numpy as np
+import pandas as pd
+
+from app.core.supply_chain.paths import backend_root
+
 
 def run_data_generation(n_parts=5, suppliers_per_part=1000, progress_callback=None):
     def _progress(percent, message):
@@ -11,8 +17,7 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000, progress_callback=No
     _progress(2, "Initializing dataset generation")
     total_rows = n_parts * suppliers_per_part
 
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    base_path = os.path.abspath(os.path.join(current_dir, "..", ".."))
+    base_path = str(backend_root())
 
     names_path = os.path.join(base_path, "supplier_name.csv")
     cities_path = os.path.join(base_path, "worldcities", "worldcities.csv")
@@ -32,22 +37,21 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000, progress_callback=No
     gpi_df = pd.read_csv(gpi_path)
     gpi_df['Country_Match'] = gpi_df['Country'].str.strip().str.lower()
     gpi_clean = gpi_df.groupby('Country_Match')['Overall Scores'].mean().reset_index()
-    
-    # Some source rows contain implausible near-zero values; map them to a conservative high-risk score.
-    gpi_clean.loc[gpi_clean['Overall Scores'] <= 0.1, 'Overall Scores'] = 5.0
+
+    gpi_clean.loc[gpi_clean['Overall Scores'] <= 0.1, 'Overall Scores'] = 5.0  # near-zero GPI rows → treat as risky
     gpi_clean['country_risk'] = np.clip(np.round((gpi_clean['Overall Scores'] - 1) / 4, 4), 0, 1)
 
     _progress(28, "Sampling supplier geolocations")
     cities_df = pd.read_csv(cities_path, usecols=['city', 'country', 'lat', 'lng'])
     country_mapping = {
-        "united states": "united states of america", 
+        "united states": "united states of america",
         "korea, south": "south korea",
-        "korea, north": "north korea", 
+        "korea, north": "north korea",
         "russia": "russian federation",
         "congo (kinshasa)": "democratic republic of the congo"
     }
     cities_df['Country_Match'] = cities_df['country'].str.strip().str.lower().replace(country_mapping)
-    
+
     coords_sample = cities_df.sample(n=total_rows, replace=True).reset_index(drop=True)
 
     data = []
@@ -58,15 +62,13 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000, progress_callback=No
         price = np.random.uniform(50, 1000)
         reliability = np.random.uniform(0.65, 0.99)
         lead_time = np.random.randint(3, 60)
-        
+
         current_geo = coords_sample.iloc[i]
         country_match_val = current_geo['Country_Match']
-        
+
         risk_row = gpi_clean[gpi_clean['Country_Match'] == country_match_val]
-        # Use a neutral fallback to avoid skewing synthetic data toward extreme risk when country matching fails.
-        c_risk = risk_row['country_risk'].values[0] if not risk_row.empty else 0.275
-        
-        # Correlate discounts with risk/reliability so generated samples reflect realistic pricing pressure.
+        c_risk = risk_row['country_risk'].values[0] if not risk_row.empty else 0.275  # no GPI match → mid risk
+
         discount_percent = np.clip(0.05 + (c_risk * 0.1) - (reliability - 0.65) * 0.1 + np.random.uniform(-0.02, 0.05), 0.02, 0.15)
         discount_threshold = random.choice([500, 1000, 1500, 2500, 5000])
 
@@ -100,6 +102,7 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000, progress_callback=No
     df.to_csv(output_path, index=False, encoding='utf-8')
     _progress(100, "Dataset generation completed")
     return f"Erfolg: {len(df)} Zeilen mit echten Namen aus CSV generiert."
+
 
 if __name__ == "__main__":
     try:

@@ -1,6 +1,9 @@
-from app.core.data_gen import run_data_generation
 from fastapi import APIRouter, HTTPException, UploadFile, File, Body
-from app.core.engine import SupplyChainAI
+
+from app.core.supply_chain.data_generation import run_data_generation
+from app.core.supply_chain import SupplyChainAI
+from app.core.supply_chain.paths import supply_chain_paths
+
 import pandas as pd
 import os
 import joblib
@@ -12,9 +15,10 @@ import traceback
 
 router = APIRouter()
 ai = SupplyChainAI()
-DATA_FILE = "supply_chain_data.csv"
-SETTINGS_FILE = "app/core/settings.yaml"
-SETTINGS_DEFAULT_FILE = "app/core/settings_default.yaml"
+_APP_PATHS = supply_chain_paths()
+DATA_FILE = _APP_PATHS["data_path"]
+SETTINGS_FILE = _APP_PATHS["settings_path"]
+SETTINGS_DEFAULT_FILE = _APP_PATHS["settings_default_path"]
 _progress_lock = threading.Lock()
 _operation_progress = {
     "train": {"state": "idle", "progress": 0, "message": "Idle"},
@@ -252,7 +256,8 @@ def analysis_data_route(feature_name: str, model_type: str = "scout", part_id: i
 
 @router.get("/confusion_matrix")
 def confusion_route(model_type: str = "scout", part_id: int = 1):
-    metrics = joblib.load("models/metrics.pkl")
+    metrics_path = os.path.join(_APP_PATHS["model_dir"], "metrics.pkl")
+    metrics = joblib.load(metrics_path)
 
     if model_type == "scout":
         # Backward compatibility: fall back to part 1 when per-part scout metrics are missing.
@@ -321,8 +326,8 @@ def sample_data_route(model_type: str = "scout"):
     
 @router.get("/gpi_data")
 def get_gpi_data():
-    csv_file = "global_peace_index_2023.csv"
-    
+    csv_file = os.path.join(_APP_PATHS["base_path"], "global_peace_index_2023.csv")
+
     if not os.path.exists(csv_file):
         raise HTTPException(status_code=404, detail="GPI CSV Datei nicht gefunden")
     

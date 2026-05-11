@@ -1,4 +1,6 @@
+// Pathfinder shell: dashboard grid + POST evaluate (uncached); React Query holds dashboard (~5m) and settings until invalidated.
 import React, { useState, useEffect, useRef } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { 
   RefreshCcw, ShieldCheck, ChevronDown, LayoutDashboard, 
   Settings, Activity, Binary, Route, Navigation, SlidersHorizontal
@@ -9,8 +11,10 @@ import ModelInsightsView from './components/ModelInsightsView';
 import DecisionLogicView from './components/DecisionLogicView';
 import SettingsView from './components/SettingsView';
 import LocalizationView from './components/LocalizationView';
+import { API_V1_BASE } from './lib/apiConfig';
+import { fetchDashboard, fetchSettingsPayload, invalidateSupplyChainCaches } from './lib/backendApi';
 
-const API_BASE = "http://localhost:8000/api/v1";
+const API_BASE = API_V1_BASE;
 
 const DataRow = ({ label, value, highlight = false, expertOnly = false }) => (
   <div className={`flex justify-between items-center border-b border-white/5 py-1 last:border-0 ${expertOnly ? 'bg-blue-500/5 px-1 rounded my-0.5' : ''}`}>
@@ -24,6 +28,7 @@ const DataRow = ({ label, value, highlight = false, expertOnly = false }) => (
 );
 
 const App = () => {
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState('dashboard');
   const [isExpertMode, setIsExpertMode] = useState(true);
   const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
@@ -34,7 +39,6 @@ const App = () => {
   const [userSelection, setUserSelection] = useState({}); 
   const [evaluation, setEvaluation] = useState(null);
   const [aiEvaluation, setAiEvaluation] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -64,6 +68,55 @@ const App = () => {
   const cardRefs = useRef({});
   const progressPollingRef = useRef({ training: null, generation: null });
 
+  const dashboardQuery = useQuery({
+    queryKey: ['dashboard'],
+    queryFn: fetchDashboard,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const settingsQuery = useQuery({
+    queryKey: ['settings'],
+    queryFn: fetchSettingsPayload,
+    staleTime: Infinity,
+  });
+
+  const isLoading = dashboardQuery.isPending && !dashboardQuery.data;
+
+  useEffect(() => {
+    const payload = dashboardQuery.data;
+    if (!payload?.proposals?.length) return;
+
+    const supplierData = {};
+    const recommended = {};
+
+    for (let pId = 1; pId <= 5; pId++) {
+      const propData = payload.proposals[pId - 1];
+      if (!propData?.proposals) continue;
+      supplierData[pId] = propData.proposals.map((supplier) => ({
+        ...supplier,
+        part_id: pId,
+      }));
+
+      const rec = payload.optimize.recommended_selection?.find((s) => Number(s.part_id) === pId);
+      if (rec) {
+        recommended[pId] = rec.supplier_name;
+      }
+    }
+
+    setData(supplierData);
+    setAiChoice(recommended);
+    setUserSelection(recommended);
+    setEvaluation(payload.optimize);
+    setAiEvaluation(payload.optimize);
+  }, [dashboardQuery.data]);
+
+  useEffect(() => {
+    const payload = settingsQuery.data;
+    if (!payload) return;
+    setSettings(payload.data);
+    setComplianceYaml(payload.raw);
+  }, [settingsQuery.data]);
+
   const stopProgressPolling = (kind) => {
     const timerId = progressPollingRef.current[kind];
     if (timerId) {
@@ -76,7 +129,7 @@ const App = () => {
     stopProgressPolling(kind);
     const poll = async () => {
       try {
-        const res = await fetch(`${API_BASE}/progress/${operation}`);
+        const res = await fetch(`${API_V1_BASE}/progress/${operation}`);
         if (!res.ok) return;
         const payload = await res.json();
         setProgress(Math.max(0, Math.min(100, Number(payload.progress) || 0)));
@@ -99,51 +152,8 @@ const App = () => {
 
   const visibleNavItems = navItems.filter(item => item.minLevel === 'user' || isExpertMode);
 
-  const initDashboard = async () => {
-    setIsLoading(true);
-    try {
-      const optRes = await fetch(`${API_BASE}/optimize`, { method: 'POST' });
-      const optData = await optRes.json();
-      
-      const recommended = {};
-      const supplierData = {};
-      
-      for (let pId = 1; pId <= 5; pId++) {
-        const propRes = await fetch(`${API_BASE}/proposals/${pId}`);
-        const propData = await propRes.json();
-        
-        supplierData[pId] = propData.proposals.map(supplier => ({
-          ...supplier,
-          part_id: pId 
-        }));
-        
-        const rec = optData.recommended_selection.find(s => Number(s.part_id) === pId);
-        if (rec) {
-          recommended[pId] = rec.supplier_name;
-        }
-      }
-
-      setData(supplierData);
-      setAiChoice(recommended);
-      setUserSelection(recommended);
-      setEvaluation(optData);
-      setAiEvaluation(optData);
-      
-    } catch (err) { 
-      console.error("Init failed:", err); 
-    } finally { 
-      setIsLoading(false); 
-    }
-  };
-
-  const fetchSettings = async () => {
-    const res = await fetch(`${API_BASE}/settings`);
-    const result = await res.json();
-    
-    setSettings(result.data); 
-    
-    // Keep raw YAML in the editor to avoid losing user formatting on save-roundtrips.
-    setComplianceYaml(result.raw); 
+  const refreshDashboardAfterMutation = async () => {
+    await invalidateSupplyChainCaches(queryClient);
   };
 
   const handleGenerateData = async () => {
@@ -155,7 +165,7 @@ const App = () => {
       const result = await res.json();
       if (result.status === "success") {
         setGenerationProgress(100);
-        await initDashboard();
+        await refreshDashboardAfterMutation();
       }
     } catch (err) {
       console.error("DataGen failed:", err);
@@ -176,7 +186,7 @@ const App = () => {
       const res = await fetch(`${API_BASE}/upload_csv`, { method: 'POST', body: formData });
       const result = await res.json();
       if (result.status === "success") {
-        await initDashboard();
+        await refreshDashboardAfterMutation();
       }
     } catch (err) {
       console.error("Upload failed:", err);
@@ -188,7 +198,8 @@ const App = () => {
   const handleReset = async () => {
     const res = await fetch(`${API_BASE}/settings/reset`, { method: 'POST' });
     const result = await res.json();
-    
+
+    queryClient.setQueryData(['settings'], { data: result.data, raw: result.raw });
     setSettings(result.data);
     setComplianceYaml(result.raw);
     setIsValidYaml(true);
@@ -204,7 +215,7 @@ const App = () => {
       if (result.status === "success") {
         setTrainingProgress(100);
         alert("Training erfolgreich abgeschlossen: " + result.message);
-        await initDashboard();
+        await refreshDashboardAfterMutation();
       }
     } catch (err) {
       console.error("Training failed:", err);
@@ -222,8 +233,7 @@ const App = () => {
       const currentChain = Object.keys(data).map(pId => {
         const selectedName = selection[pId];
         return data[pId]?.find(s => s.supplier_name === selectedName);
-      }).filter(Boolean);
-      // Missing rows can occur during async refresh; evaluate should run with the valid subset instead of hard-failing.
+      }).filter(Boolean); // tolerate incomplete grid during dashboard refetch
 
       const res = await fetch(`${API_BASE}/evaluate`, {
         method: 'POST',
@@ -254,8 +264,7 @@ const App = () => {
     setIsSaving(true);
     try {
       const currentConfig = jsyaml.load(complianceYaml);
-      // Part quantities are managed outside free-form YAML editing to prevent accidental deletion of operational defaults.
-      currentConfig.inventory_settings.part_specific_quantities = settings.inventory_settings.part_specific_quantities;
+      currentConfig.inventory_settings.part_specific_quantities = settings.inventory_settings.part_specific_quantities; // wizard wins over raw YAML
       const updatedYaml = jsyaml.dump(currentConfig);
       
       const res = await fetch(`${API_BASE}/settings`, {
@@ -267,13 +276,13 @@ const App = () => {
       if (!res.ok) throw new Error(await res.text());
       
       if (requiresRetraining) {
-        // Rule changes alter model semantics, so cached predictions are invalid until retraining.
-        await handleTrainModel(); 
+        await handleTrainModel();
       } else {
-        // Quantity-only changes affect optimization inputs but not model parameters.
-        await initDashboard();
+        await refreshDashboardAfterMutation();
       }
-      
+
+      await queryClient.invalidateQueries({ queryKey: ['settings'] });
+
       setShowSuccess(true);
     } catch (err) {
       console.error("Save Error:", err);
@@ -297,14 +306,8 @@ const App = () => {
     setCoords(newCoords);
   };
 
-  useEffect(() => { 
-    initDashboard();
-    fetchSettings();
-   }, []);
-
   useEffect(() => {
-    // Delay coordinate capture until cards finish rendering/transitioning; immediate reads produce broken path lines.
-    const timer = setTimeout(updateCoords, 450);
+    const timer = setTimeout(updateCoords, 450); // paths need layout after transition
     window.addEventListener('resize', updateCoords);
     return () => {
       clearTimeout(timer);
@@ -320,9 +323,7 @@ const App = () => {
   }, []);
 
   useEffect(() => {
-    if (activeTab === 'localization') {
-      setActiveTab('dashboard');
-    }
+    if (activeTab === 'localization') setActiveTab('dashboard'); // tab removed; normalize stale state
   }, [activeTab]);
 
   const renderPath = (selection, color, isDashed = false) => {

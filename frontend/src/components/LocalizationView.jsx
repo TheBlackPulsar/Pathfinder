@@ -1,4 +1,6 @@
+// Supplier ↔ RPTU map; GPI + world GeoJSON cached; route corridor picks countries via turf buffer.
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { MapContainer, TileLayer, Marker, Popup, useMap, GeoJSON } from 'react-leaflet';
 import { MapPin, Clock3, X } from 'lucide-react';
 import L from 'leaflet';
@@ -9,7 +11,7 @@ import * as turf from '@turf/turf';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 
-const API_BASE = "http://localhost:8000/api/v1";
+import { fetchGpiData, fetchWorldGeoJson } from '../lib/backendApi';
 
 let DefaultIcon = L.icon({
     iconUrl: markerIcon,
@@ -100,9 +102,22 @@ const ChangeView = ({ center }) => {
 const LocalizationView = ({ selectedSupplier, onClose }) => {
   const [mapCenter, setMapCenter] = useState(RPTU_COORDS);
   const [routeInfo, setRouteInfo] = useState(null);
-  const [worldData, setWorldData] = useState(null);
-  const [gpiData, setGpiData] = useState({});
   const [activeCountries, setActiveCountries] = useState([]);
+
+  const gpiQuery = useQuery({
+    queryKey: ['gpi_data'],
+    queryFn: fetchGpiData,
+    staleTime: Infinity,
+  });
+
+  const worldQuery = useQuery({
+    queryKey: ['worldCountriesGeo'],
+    queryFn: fetchWorldGeoJson,
+    staleTime: Infinity,
+  });
+
+  const gpiData = gpiQuery.data ?? {};
+  const worldData = worldQuery.data ?? null;
 
   const supplierCoords = useMemo(() => {
     if (!selectedSupplier || selectedSupplier.lat == null || selectedSupplier.lng == null) {
@@ -125,8 +140,7 @@ const LocalizationView = ({ selectedSupplier, onClose }) => {
   const updateActiveRouteCountries = useCallback((coords, startCoords, endCoords) => {
     if (!worldData) return;
 
-    // Always include origin/destination countries so endpoints stay highlighted even when routing geometry is coarse.
-    const initialCountries = new Set();
+    const initialCountries = new Set(); // anchor countries even if route polyline is coarse
     
     worldData.features.forEach(feature => {
       const ptStart = turf.point([startCoords[1], startCoords[0]]);
@@ -139,12 +153,10 @@ const LocalizationView = ({ selectedSupplier, onClose }) => {
     });
 
     const allCoords = coords.map(c => [c.lng, c.lat]);
-    // Downsampling keeps turf operations responsive on long routes without changing map-level interpretation.
-    const step = Math.max(1, Math.floor(allCoords.length / 200));
+    const step = Math.max(1, Math.floor(allCoords.length / 200)); // sample polyline for turf perf
     const simplifiedCoords = allCoords.filter((_, index) => index % step === 0);
-    // Small buffer trades geometric precision for stable country-crossing detection near borders/coastlines.
     const routeLine = turf.lineString(simplifiedCoords);
-    const bufferedRoute = turf.buffer(routeLine, 5, { units: 'kilometers' });
+    const bufferedRoute = turf.buffer(routeLine, 5, { units: 'kilometers' }); // widen corridor for border hits
 
     worldData.features.forEach(feature => {
       if (turf.booleanIntersects(bufferedRoute, feature)) {
@@ -155,25 +167,12 @@ const LocalizationView = ({ selectedSupplier, onClose }) => {
     setActiveCountries(Array.from(initialCountries));
   }, [worldData]);
 
-useEffect(() => {
-  fetch(`${API_BASE}/gpi_data`) 
-    .then(res => res.json())
-    .then(data => setGpiData(data))
-    .catch(err => console.error("API Fehler:", err));
-}, []);
-
-useEffect(() => {
-  fetch('/ne_50m_admin_0_countries.json')
-    .then(res => res.json())
-    .then(data => setWorldData(data));
-}, []);
-
-useEffect(() => {
-  if (!supplierCoords) return;
-  setMapCenter(supplierCoords);
-  setRouteInfo(null);
-  setActiveCountries([]);
-}, [supplierCoords]);
+  useEffect(() => {
+    if (!supplierCoords) return;
+    setMapCenter(supplierCoords);
+    setRouteInfo(null);
+    setActiveCountries([]);
+  }, [supplierCoords]);
 
   const handleRouteGeometry = useCallback((coords) => {
     if (!supplierCoords) return;
@@ -216,7 +215,7 @@ useEffect(() => {
       </div>
 
       <div className="mt-8">
-        <div className="bg-slate-900/60 border border-white/10 rounded-[3rem] shadow-2xl overflow-hidden relative h-[72vh] min-h-[640px]">
+        <div className="bg-slate-900/60 border border-white/10 rounded-[3rem] shadow-2xl overflow-hidden relative h-[72vh] min-h-160">
             <MapContainer 
               center={mapCenter} 
               zoom={mapCenter[0] === RPTU_COORDS[0] ? 6 : 13}

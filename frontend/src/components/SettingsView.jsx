@@ -1,3 +1,4 @@
+// YAML/compliance editor, data generation/upload, train — delegates mutations to App callbacks.
 import React from 'react';
 import { 
   Binary, Package, RefreshCcw, Loader2, Zap, Save, Check, Cpu, 

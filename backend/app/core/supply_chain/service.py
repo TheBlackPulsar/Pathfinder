@@ -1,0 +1,167 @@
+"""Thin API surface: wires paths, models, training, evaluation, explainability."""
+
+from __future__ import annotations
+
+import os
+
+import pandas as pd
+
+from app.core.supply_chain import compliance, costing, explainability
+from app.core.supply_chain.constants import JUDGE_FEATURES, SCOUT_FEATURES
+from app.core.supply_chain import evaluation as evaluation_mod
+from app.core.supply_chain.features import calculate_judge_features, prepare_scout_features
+from app.core.supply_chain.model_repository import ModelRepository
+from app.core.supply_chain.paths import supply_chain_paths
+from app.core.supply_chain import scout_prediction
+from app.core.supply_chain import training as training_mod
+
+
+class SupplyChainAI:
+    def __init__(self):
+        self.paths = supply_chain_paths()
+        self.settings_path = self.paths["settings_path"]
+        self.data_path = self.paths["data_path"]
+
+        self.scout_features = list(SCOUT_FEATURES)
+        self.judge_features = list(JUDGE_FEATURES)
+
+        os.makedirs(self.paths["model_dir"], exist_ok=True)
+
+        self.repository = ModelRepository(self.paths["model_dir"], self.paths["judge_path"])
+        self.repository.load_all_scouts()
+        self.repository.load_judge()
+
+    @property
+    def scout_models(self) -> dict:
+        return self.repository.scout_models
+
+    @property
+    def judge_model(self):
+        return self.repository.judge_model
+
+    def _is_compliant_row(self, row):
+        return compliance.is_compliant(row, self.settings_path)
+
+    def _prepare_scout_features(self, df: pd.DataFrame) -> pd.DataFrame:
+        return prepare_scout_features(df, self._is_compliant_row)
+
+    def _get_quantity_for_part(self, part_id):
+        return costing.get_quantity_for_part(part_id, self.settings_path)
+
+    def _calculate_effective_costs(self, df: pd.DataFrame, order_quantity=None) -> float:
+        return costing.calculate_effective_costs(df, order_quantity, self.settings_path)
+
+    def _calculate_judge_features(self, df: pd.DataFrame, order_quantity=None) -> dict:
+        return calculate_judge_features(df, order_quantity, self.settings_path, self._is_compliant_row)
+
+    def _get_effective_rules(self, part_id: int) -> dict:
+        return compliance.get_effective_rules(part_id, self.settings_path)
+
+    def is_compliant(self, row) -> bool:
+        return compliance.is_compliant(row, self.settings_path)
+
+    def predict_scout(self, df_instance: pd.DataFrame):
+        return scout_prediction.predict_scout(
+            df_instance,
+            self.repository.scout_models,
+            self.scout_features,
+            self._prepare_scout_features,
+            self._is_compliant_row,
+        )
+
+    def train(self, csv_path, progress_callback=None):
+        msg, judge_model, _scout_models = training_mod.train_models(
+            csv_path,
+            self.paths["model_dir"],
+            self.paths["judge_path"],
+            self.settings_path,
+            self.repository.scout_models,
+            progress_callback,
+        )
+        self.repository.judge_model = judge_model
+        return msg
+
+    def evaluate(self, suppliers_list, order_quantity=None):
+        return evaluation_mod.evaluate_bundle(
+            suppliers_list,
+            order_quantity,
+            self.settings_path,
+            self.repository.judge_model,
+            self.judge_features,
+            lambda df, qty: costing.calculate_effective_costs(df, qty, self.settings_path),
+            lambda df, qty: calculate_judge_features(df, qty, self.settings_path, self._is_compliant_row),
+        )
+
+    def optimize(self, candidates_map, order_quantity=None):
+        return evaluation_mod.optimize_candidates(
+            candidates_map,
+            order_quantity,
+            lambda suppliers, qty: self.evaluate(suppliers, qty),
+        )
+
+    def get_feature_importance(self, model_type="scout", part_id=1):
+        return explainability.get_feature_importance(
+            model_type,
+            part_id,
+            self.repository.scout_models,
+            self.repository.judge_model,
+            self.scout_features,
+            self.judge_features,
+        )
+
+    def _get_background_data(self, model_type="scout", part_id=1):  # noqa: ARG002
+        return explainability.get_background_data(self.data_path, self._prepare_scout_features)
+
+    def get_feature_effect_data(self, x_background, feature_name, model_type, part_id):
+        return explainability.get_feature_effect_data(
+            x_background,
+            feature_name,
+            model_type,
+            part_id,
+            self.repository.scout_models,
+            self.repository.judge_model,
+            self.scout_features,
+            self.judge_features,
+        )
+
+    def get_analysis_data(self, x_background, feature_name, model_type, part_id):
+        return self.get_feature_effect_data(x_background, feature_name, model_type, part_id)
+
+    def get_shap_values(self, input_df: pd.DataFrame, model_type="scout", part_id=1):
+        return explainability.get_shap_values(
+            input_df,
+            model_type,
+            part_id,
+            self.repository.scout_models,
+            self.repository.judge_model,
+            self.scout_features,
+            self.judge_features,
+            self._prepare_scout_features,
+        )
+
+    def get_local_sensitivity_tree(self, input_df: pd.DataFrame, model_type="scout", part_id=1):
+        return explainability.get_local_sensitivity_tree(
+            input_df,
+            model_type,
+            part_id,
+            self.repository.scout_models,
+            self.repository.judge_model,
+            self.scout_features,
+            self.judge_features,
+            self._prepare_scout_features,
+            self.predict_scout,
+        )
+
+    def get_anchor_explanation(self, input_df: pd.DataFrame, model_type="scout", part_id=1):
+        return explainability.get_anchor_explanation(
+            input_df,
+            model_type,
+            part_id,
+            self.repository.scout_models,
+            self.repository.judge_model,
+            self.scout_features,
+            self.judge_features,
+            self.data_path,
+            self._prepare_scout_features,
+            self.predict_scout,
+        )

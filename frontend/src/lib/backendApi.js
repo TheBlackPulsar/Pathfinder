@@ -1,0 +1,95 @@
+import { API_V1_BASE } from './apiConfig';
+
+const SCOUT_EXPLAIN_KEYS = [
+  'part_id',
+  'part_name',
+  'price',
+  'reliability',
+  'lead_time_days',
+  'country_risk',
+  'co2_per_unit',
+  'discount_threshold',
+  'discount_percent',
+];
+
+/** Stable key for caching POST explain bundles for the same supplier row. */
+export function explainBundleCacheKey(modelType, partId, body) {
+  if (!body || typeof body !== 'object') return `${modelType}:${partId}:empty`;
+  const segments = SCOUT_EXPLAIN_KEYS.filter((k) => body[k] !== undefined && body[k] !== null).map(
+    (k) => `${k}:${body[k]}`
+  );
+  return `${modelType}:${partId}:${segments.join('|')}`;
+}
+
+export async function fetchDashboard() {
+  const [optimize, ...proposalResults] = await Promise.all([
+    fetch(`${API_V1_BASE}/optimize`, { method: 'POST' }).then(async (res) => {
+      if (!res.ok) throw new Error('optimize failed');
+      return res.json();
+    }),
+    ...[1, 2, 3, 4, 5].map((pId) =>
+      fetch(`${API_V1_BASE}/proposals/${pId}`).then(async (res) => {
+        if (!res.ok) throw new Error(`proposals ${pId} failed`);
+        return res.json();
+      })
+    ),
+  ]);
+  return { optimize, proposals: proposalResults };
+}
+
+export async function fetchSettingsPayload() {
+  const res = await fetch(`${API_V1_BASE}/settings`);
+  if (!res.ok) throw new Error('settings failed');
+  return res.json();
+}
+
+export async function fetchGpiData() {
+  const res = await fetch(`${API_V1_BASE}/gpi_data`);
+  if (!res.ok) throw new Error('gpi failed');
+  return res.json();
+}
+
+export async function fetchWorldGeoJson() {
+  const res = await fetch('/ne_50m_admin_0_countries.json');
+  if (!res.ok) throw new Error('world geo failed');
+  return res.json();
+}
+
+export async function fetchSampleScout() {
+  const res = await fetch(`${API_V1_BASE}/sample_data?model_type=scout`);
+  if (!res.ok) throw new Error('sample scout failed');
+  return res.json();
+}
+
+async function postExplain(path, body, modelType, partId) {
+  const queryPath = `?model_type=${modelType}&part_id=${partId}`;
+  const res = await fetch(`${API_V1_BASE}${path}${queryPath}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`${path} failed`);
+  return res.json();
+}
+
+export function fetchExplainShap(body, modelType, partId) {
+  return postExplain('/shap_values', body, modelType, partId);
+}
+
+export function fetchExplainLocal(body, modelType, partId) {
+  return postExplain('/explainlocal', body, modelType, partId);
+}
+
+export function fetchExplainAnchors(body, modelType, partId) {
+  return postExplain('/explain_anchors', body, modelType, partId);
+}
+
+/** Call after train / generate / upload / settings changes that affect models or CSV-backed views. */
+export function invalidateSupplyChainCaches(qc) {
+  qc.invalidateQueries({ queryKey: ['dashboard'] });
+  qc.invalidateQueries({ queryKey: ['feature_importance'] });
+  qc.invalidateQueries({ queryKey: ['confusion_matrix'] });
+  qc.invalidateQueries({ queryKey: ['analysis_data'] });
+  qc.invalidateQueries({ queryKey: ['explain'] });
+  qc.invalidateQueries({ queryKey: ['sampleData'] });
+}
