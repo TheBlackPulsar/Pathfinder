@@ -61,6 +61,24 @@ export async function fetchSampleScout() {
   return res.json();
 }
 
+export async function fetchFeatureImportance(modelType, partId = 1) {
+  const partQP = modelType === 'scout' ? `&part_id=${partId}` : '';
+  const res = await fetch(`${API_V1_BASE}/feature_importance?model_type=${modelType}${partQP}`);
+  if (!res.ok) throw new Error('feature_importance failed');
+  return res.json();
+}
+
+export async function fetchAnalysisData(featureName, modelType, partId = 1) {
+  const params = new URLSearchParams({
+    feature_name: featureName,
+    model_type: modelType,
+    part_id: String(partId),
+  });
+  const res = await fetch(`${API_V1_BASE}/analysis_data?${params.toString()}`);
+  if (!res.ok) throw new Error('analysis_data failed');
+  return res.json();
+}
+
 async function postExplain(path, body, modelType, partId) {
   const queryPath = `?model_type=${modelType}&part_id=${partId}`;
   const res = await fetch(`${API_V1_BASE}${path}${queryPath}`, {

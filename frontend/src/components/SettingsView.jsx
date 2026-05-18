@@ -260,7 +260,7 @@ const SettingsView = ({
                   </div>
                   
                   <div className={`px-3 py-1 rounded-full text-[10px] font-mono uppercase tracking-tighter border ${isValidYaml ? 'border-emerald-500/30 text-emerald-400 bg-emerald-500/10' : 'border-rose-500/30 text-rose-400 bg-rose-500/10'}`}>
-                    {isValidYaml ? 'Config Valid' : 'Confiig Invalid'}
+                    {isValidYaml ? 'Config Valid' : 'Config Invalid'}
                   </div>
                 </div>
 

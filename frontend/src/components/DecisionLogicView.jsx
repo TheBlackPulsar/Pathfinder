@@ -1,8 +1,8 @@
 // Scout-focused explanations: parallel cached POSTs (SHAP, explainlocal, anchors) keyed per supplier row.
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { 
-  Binary, Zap, RefreshCcw, ChevronRight, Target, Network
+  Binary, Zap, RefreshCcw, ChevronRight, ChevronDown, Target, Network, ShieldCheck
 } from 'lucide-react';
 import { ReactFlow, Background, Handle, Position, ConnectionLineType } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -55,13 +55,13 @@ const OutcomeNode = ({ data }) => (
     className={`flex flex-col justify-center px-4 border-2 rounded-2xl transition-all duration-500
       ${data.isActive 
         ? 'bg-emerald-500/20 border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.3)]' 
-        : 'bg-slate-900/50 border-slate-700 opacity-30 grayscale'}`}
+        : 'bg-slate-900/55 border-slate-600/35 shadow-inner'}`}
   >
     <Handle type="target" position={Position.Left} className="opacity-0!" />
     <div className={`text-[18px] uppercase font-black mb-1 tracking-widest text-center ${data.isActive ? 'text-emerald-500' : 'text-slate-500'}`}>
       Outcome
     </div>
-    <div className={`text-[18px] font-black font-mono text-center ${data.isActive ? 'text-white' : 'text-slate-500'}`}>
+    <div className={`text-[18px] font-black font-mono text-center ${data.isActive ? 'text-white' : 'text-slate-400'}`}>
       {data.text}
     </div>
   </div>
@@ -87,6 +87,60 @@ function thresholdNear(a, b, eps = 0.025) {
   return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= eps;
 }
 
+const ANCHOR_OP_READABLE = {
+  '<=': 'is less than or equal to',
+  '>=': 'is greater than or equal to',
+  '>': 'is greater than',
+  '<': 'is less than',
+  '==': 'equals',
+};
+
+function parseAnchorCondition(condition) {
+  if (condition == null || typeof condition !== 'string') return null;
+  const m = condition.trim().match(/^(<=|>=|==|>|<)\s*(.+)$/);
+  if (!m) return { op: null, rest: condition.trim() };
+  return { op: m[1], rest: m[2].trim() };
+}
+
+/** Readable anchor rule line: feature name and threshold/value bold; relational phrase normal weight. */
+function AnchorReadableSentence({ feature, condition }) {
+  const label = String(feature ?? '').replace(/_/g, ' ') || 'feature';
+  const parsed = parseAnchorCondition(condition);
+
+  if (!parsed) {
+    const cond = condition != null ? String(condition).trim() : '';
+    return (
+      <>
+        <strong className="font-bold text-slate-100">{label}</strong>
+        {cond !== '' ? (
+          <>
+            {' '}
+            <strong className="font-bold text-slate-100">{cond}</strong>
+          </>
+        ) : null}
+      </>
+    );
+  }
+
+  if (!parsed.op) {
+    return (
+      <>
+        <strong className="font-bold text-slate-100">{label}</strong>{' '}
+        <strong className="font-bold text-slate-100">{parsed.rest}</strong>
+      </>
+    );
+  }
+
+  const phrase = ANCHOR_OP_READABLE[parsed.op] ?? parsed.op;
+  return (
+    <>
+      <strong className="font-bold text-slate-100">{label}</strong>{' '}
+      <span className="font-normal text-slate-200">{phrase}</span>{' '}
+      <strong className="font-bold text-slate-100">{parsed.rest}</strong>
+    </>
+  );
+}
+
 /** Match UI node to surrogate path: same feature+threshold as split, and <= vs > matches branch taken. */
 function conditionOnActivePath(nodeText, splits) {
   if (!splits?.length) return null;
@@ -100,14 +154,79 @@ function conditionOnActivePath(nodeText, splits) {
   );
 }
 
-const DecisionLogicView = ({ judgeCandidates }) => {
+function candidateRowKey(partId, supplierName) {
+  return `${partId}::${supplierName}`;
+}
+
+const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} }) => {
   const queryClient = useQueryClient();
-  const [selectedIdx, setSelectedIdx] = useState(null);
+  const [selectedKey, setSelectedKey] = useState(null);
+  const diagnosticScrollRef = useRef(null);
+  const [diagnosticScrollFade, setDiagnosticScrollFade] = useState({ top: false, bottom: false });
   const [sample, setSample] = useState(null);
-  const [activeExplainTab, setActiveExplainTab] = useState('anchors');
+  /** Single explanation panel: SHAP, Anchors, or Decision Tree (tabs). */
+  const [explainView, setExplainView] = useState('shap');
+
+  const explainTabs = useMemo(
+    () => [
+      { id: 'shap', label: 'SHAP waterfall', shortLabel: 'SHAP', Icon: Binary, accent: 'emerald' },
+      { id: 'anchors', label: 'Anchors', shortLabel: 'Anchors', Icon: Network, accent: 'blue' },
+      { id: 'tree', label: 'Decision tree', shortLabel: 'Tree', Icon: Binary, accent: 'blue' },
+    ],
+    []
+  );
   const [explainTarget, setExplainTarget] = useState(null);
 
-  const allCandidates = judgeCandidates ? Object.values(judgeCandidates).flat().slice(0, 25) : [];
+  /** Group suppliers by part (dashboard grid); cap total rows at 25 for parity with prior behavior. */
+  const candidatesByPart = useMemo(() => {
+    if (!judgeCandidates) return [];
+    const partIds = Object.keys(judgeCandidates)
+      .map(Number)
+      .sort((a, b) => a - b);
+    const MAX_TOTAL = 25;
+    let remaining = MAX_TOTAL;
+    const groups = [];
+    for (const pId of partIds) {
+      if (remaining <= 0) break;
+      const rows = judgeCandidates[pId] || [];
+      const chunk = rows.slice(0, remaining);
+      remaining -= chunk.length;
+      if (chunk.length === 0) continue;
+      groups.push({
+        partId: pId,
+        partName: rows[0]?.part_name || `Part ${pId}`,
+        suppliers: chunk,
+      });
+    }
+    return groups;
+  }, [judgeCandidates]);
+
+  const updateDiagnosticScrollFade = useCallback(() => {
+    const el = diagnosticScrollRef.current;
+    if (!el) {
+      setDiagnosticScrollFade({ top: false, bottom: false });
+      return;
+    }
+    const { scrollTop, scrollHeight, clientHeight } = el;
+    const epsilon = 8;
+    const canScroll = scrollHeight > clientHeight + 2;
+    setDiagnosticScrollFade({
+      top: canScroll && scrollTop > epsilon,
+      bottom: canScroll && scrollTop + clientHeight < scrollHeight - epsilon,
+    });
+  }, []);
+
+  useEffect(() => {
+    updateDiagnosticScrollFade();
+  }, [candidatesByPart, updateDiagnosticScrollFade]);
+
+  useEffect(() => {
+    const el = diagnosticScrollRef.current;
+    if (!el) return undefined;
+    const ro = new ResizeObserver(() => updateDiagnosticScrollFade());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [updateDiagnosticScrollFade]);
 
   const FEATURE_WHITELIST = [
     // input-feature grid only (omit coords etc.)
@@ -143,7 +262,7 @@ const DecisionLogicView = ({ judgeCandidates }) => {
   }, []);
 
   const handleRandomScout = async () => {
-    setSelectedIdx(null);
+    setSelectedKey(null);
     queryClient.removeQueries({ queryKey: ['sampleData', 'scout'] });
     try {
       const data = await queryClient.fetchQuery({
@@ -270,7 +389,7 @@ const DecisionLogicView = ({ judgeCandidates }) => {
 
         const nodeY = currentY + (leavesCount * NODE_SPACING) / 2;
 
-        const cleanedText = node.text.replace('value:', '').replace(/[\[\]]/g, '').trim();
+        const cleanedText = node.text.replace('value:', '').replace(/\[/g, '').replace(/\]/g, '').trim();
         const parsedValue = Number(cleanedText);
         const outcomeText = Number.isFinite(parsedValue)
           ? `${(parsedValue * 100).toFixed(1)}%`
@@ -338,17 +457,108 @@ const DecisionLogicView = ({ judgeCandidates }) => {
               <Zap size={18} className="text-blue-400" />
               <div className="text-left font-black uppercase text-white tracking-widest text-[10px]">Random Scout</div>
             </button>
-            <div className="space-y-2 max-h-125 overflow-y-auto pr-2 custom-scrollbar">
-              {allCandidates.map((c, i) => (
-                <button key={i} onClick={() => { setSelectedIdx(i); fetchLogic(c, 'scout', c.part_id || 1); }}
-                  className={`w-full p-3.5 rounded-xl border text-left transition-all flex justify-between items-center group
-                    ${selectedIdx === i ? 'bg-blue-600/20 border-blue-500/50 shadow-inner' : 'bg-slate-950/20 border-white/5 hover:border-white/10'}`}>
-                  <div className={`text-[12px] font-mono font-bold truncate ${selectedIdx === i ? 'text-blue-400' : 'text-slate-300'}`}>
-                    {c.supplier_name}
+            <div className="relative">
+              {diagnosticScrollFade.top && (
+                <div
+                  className="pointer-events-none absolute inset-x-0 top-0 z-2 h-9 rounded-t-xl bg-linear-to-b from-slate-950 from-40% via-slate-950/70 to-transparent"
+                  aria-hidden
+                />
+              )}
+              <div
+                ref={diagnosticScrollRef}
+                onScroll={updateDiagnosticScrollFade}
+                className="max-h-[min(28rem,55vh)] overflow-y-auto overscroll-y-contain rounded-xl border border-white/4 bg-slate-950/30 py-1 pl-1 pr-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                {candidatesByPart.map((group) => (
+                  <div key={group.partId} className="mb-3 last:mb-1">
+                    <div className="sticky top-0 z-1 mb-2 flex items-center gap-2 border-b border-white/10 bg-slate-950/95 py-2 pl-2 pr-1 backdrop-blur-md">
+                      <span className="h-px flex-1 bg-linear-to-r from-transparent via-blue-500/25 to-transparent" aria-hidden />
+                      <span className="shrink-0 text-[9px] font-black uppercase tracking-[0.22em] text-slate-400">
+                        {group.partName}
+                      </span>
+                      <span className="h-px flex-1 bg-linear-to-l from-transparent via-blue-500/25 to-transparent" aria-hidden />
+                    </div>
+                    <div className="space-y-2 px-1 pb-1">
+                      {group.suppliers.map((c) => {
+                        const pid = c.part_id ?? group.partId;
+                        const partKey = Number(pid);
+                        const rowKey = candidateRowKey(pid, c.supplier_name);
+                        const isSel = selectedKey === rowKey;
+                        const userPick = userSelection[partKey] ?? userSelection[pid];
+                        const aiPick = aiChoice[partKey] ?? aiChoice[pid];
+                        const isUserPick = userPick === c.supplier_name;
+                        const isAiPick = aiPick === c.supplier_name;
+                        return (
+                          <button
+                            key={rowKey}
+                            type="button"
+                            onClick={() => {
+                              setSelectedKey(rowKey);
+                              fetchLogic(c, 'scout', pid);
+                            }}
+                            className={`group flex w-full items-center gap-2 rounded-xl border p-3.5 text-left transition-all
+                              ${
+                                isUserPick && isSel
+                                  ? 'border-amber-500/60 bg-amber-500/20 shadow-inner'
+                                  : isSel
+                                    ? 'border-blue-500/50 bg-blue-600/20 shadow-inner'
+                                    : isUserPick
+                                      ? 'border-amber-500 bg-slate-950/20 hover:border-amber-500/90'
+                                      : 'border-white/5 bg-slate-950/20 hover:border-white/10'
+                              }`}
+                          >
+                            <div
+                              className={`min-w-0 flex-1 truncate font-mono text-[12px] font-bold ${
+                                isUserPick && isSel
+                                  ? 'text-amber-400'
+                                  : isSel
+                                    ? 'text-blue-400'
+                                    : 'text-slate-300'
+                              }`}
+                            >
+                              {c.supplier_name}
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {isAiPick && (
+                                <ShieldCheck
+                                  size={16}
+                                  className="text-blue-500/45"
+                                  aria-label="AI recommended supplier"
+                                />
+                              )}
+                              <ChevronRight
+                                size={12}
+                                className={
+                                  isUserPick && isSel
+                                    ? 'text-amber-400/90'
+                                    : isSel
+                                      ? 'text-blue-400'
+                                      : 'text-slate-800'
+                                }
+                              />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <ChevronRight size={12} className={selectedIdx === i ? 'text-blue-400' : 'text-slate-800'} />
-                </button>
-              ))}
+                ))}
+              </div>
+              {diagnosticScrollFade.bottom && (
+                <div
+                  className="pointer-events-none absolute inset-x-0 bottom-0 z-2 h-14 rounded-b-xl bg-linear-to-t from-slate-950 from-35% via-slate-950/75 to-transparent"
+                  aria-hidden
+                />
+              )}
+              {diagnosticScrollFade.bottom && (
+                <div
+                  className="pointer-events-none absolute bottom-1.5 left-1/2 z-3 flex -translate-x-1/2 flex-col items-center gap-0.5 opacity-90"
+                  aria-hidden
+                >
+                  <ChevronDown className="animate-pulse text-blue-500/55" size={15} strokeWidth={2.5} />
+                  <span className="text-[6px] font-mono uppercase tracking-[0.35em] text-slate-500">Scroll</span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -385,196 +595,220 @@ const DecisionLogicView = ({ judgeCandidates }) => {
               </div>
 
 
-              <div className="bg-slate-900/40 border border-white/5 p-5 rounded-[3rem] backdrop-blur-xl relative overflow-hidden shadow-2xl">
-                <div className="flex justify-between items-start mb-3">
-                  <h3 className="text-xs font-bold text-slate-400 flex items-center gap-3 uppercase tracking-widest"><Binary size={18} className="text-emerald-500" /> SHAP Waterfall Plot</h3>
-                  <div className="text-right font-mono"><span className="text-[8px] text-slate-500 uppercase block tracking-widest">Model Base</span><span className="text-xl text-white font-black italic">{shap?.base_value != null ? Number(shap.base_value).toFixed(4) : '—'}</span></div>
-                </div>
-                <div className="space-y-2 relative py-2 min-h-32">
-                  {shapQuery.isPending && !shap ? (
-                    <PanelSpinner label="Loading SHAP…" />
-                  ) : shapQuery.isError ? (
-                    <div className="py-8 text-center text-sm text-red-400 font-mono">
-                      SHAP request failed: {shapQuery.error?.message ?? 'unknown error'}
+              {/* Tabs sit inside the card; tab strip is flush with the box top (no gap above selectors) */}
+              <div className="relative flex flex-col overflow-hidden rounded-[3rem] border border-white/10 bg-slate-900/40 shadow-2xl backdrop-blur-xl">
+                <div
+                  role="tablist"
+                  aria-label="Explanation visualization"
+                  className="relative z-40 flex flex-wrap items-start justify-between gap-x-3 gap-y-1 border-b border-white/6 bg-transparent pl-0 pr-3 pb-0 pt-0 sm:pr-5"
+                >
+                  <div className="flex min-w-0 flex-none items-end justify-start gap-0">
+                    {explainTabs.map((tab, index) => {
+                      const { id, label, shortLabel, Icon, accent } = tab;
+                      const active = explainView === id;
+                      const iconTint =
+                        accent === 'emerald'
+                          ? active
+                            ? 'text-emerald-400'
+                            : 'text-emerald-500/40 group-hover:text-emerald-400/85'
+                          : active
+                            ? 'text-blue-400'
+                            : 'text-slate-500 group-hover:text-blue-400/85';
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="tab"
+                          id={`explain-tab-${id}`}
+                          title={label}
+                          aria-label={label}
+                          aria-selected={active}
+                          tabIndex={active ? 0 : -1}
+                          onClick={() => setExplainView(id)}
+                          className={`group relative flex shrink-0 items-center justify-center gap-1.5 rounded-none border border-b-0 border-white/8 bg-transparent py-2 transition-[opacity,border-color,color] duration-200 sm:justify-start sm:gap-2 sm:py-2.5
+                            ${index === 0 ? 'min-w-24 rounded-tl-[calc(3rem-1px)] border-l pl-6 pr-3 sm:min-w-24 sm:pl-9 sm:pr-4' : '-ml-px border-l-0 px-2.5 sm:px-4'}
+                            ${active ? 'z-20 opacity-100 border-white/15' : 'z-10 opacity-80 hover:opacity-95'}
+                            `}
+                        >
+                          <Icon size={14} className={`shrink-0 transition-colors ${iconTint}`} aria-hidden />
+                          <span
+                            className={`truncate text-[8px] font-bold uppercase tracking-[0.07em] sm:text-[10px] sm:tracking-[0.12em] ${
+                              active ? 'text-slate-100' : 'text-slate-500 group-hover:text-slate-300'
+                            }`}
+                          >
+                            {shortLabel}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {explainView === 'shap' && (
+                    <div className="shrink-0 pt-0 pb-1 pr-0.5 text-right font-mono sm:pb-1.5">
+                      <span className="text-[7px] text-slate-500 uppercase tracking-widest sm:text-[8px]">
+                        Model base
+                      </span>
+                      <span className="block text-base leading-tight text-white font-black italic sm:text-lg">
+                        {shap?.base_value != null ? Number(shap.base_value).toFixed(4) : '—'}
+                      </span>
                     </div>
-                  ) : shap?.error ? (
-                    <div className="py-8 text-center text-sm text-amber-400 font-mono">{shap.error}</div>
-                  ) : (
-                    <>
-                      <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/10 border-l border-dashed z-0" />
-                      {(shap?.feature_names ?? []).map((name, i) => {
-                        const val = shap.shap_values[i];
-                        const isPos = val > 0;
-                        const maxAbsVal = Math.max(...shap.shap_values.map(Math.abs), 0.1);
-                        const widthPercent = (Math.abs(val) / maxAbsVal) * 35;
-                        return (
-                          <div key={name} className="relative flex items-center w-full h-10 z-10">
-                            {!isPos && (
-                              <div className="absolute left-0 w-[42%] text-left text-[10px] font-mono uppercase text-emerald-500/80">
-                                {name.replace(/_/g, ' ')}
-                              </div>
-                            )}
-                            <div
-                              className={`absolute h-5 rounded-sm ${isPos ? 'bg-amber-500 shadow-[0_0_10px_rgba(245,158,11,0.2)]' : 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.2)]'}`}
-                              style={{
-                                width: `${widthPercent}%`,
-                                left: isPos ? '50%' : 'auto',
-                                right: !isPos ? '50%' : 'auto',
-                              }}
-                            >
-                              <span
-                                className={`absolute text-[9px] font-black font-mono ${isPos ? 'left-full ml-3 text-amber-400' : 'right-full mr-3 text-emerald-400'}`}
-                              >
-                                {isPos ? '+' : ''}
-                                {val.toFixed(4)}
-                              </span>
-                            </div>
-                            {isPos && (
-                              <div className="absolute right-0 w-[42%] text-right text-[10px] font-mono uppercase text-amber-500/80">
-                                {name.replace(/_/g, ' ')}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </>
                   )}
                 </div>
-              </div>
 
-              <div className="bg-slate-900/40 border border-white/5 p-4 rounded-[2.5rem] backdrop-blur-xl shadow-xl relative overflow-hidden min-h-150">
-                <div className="flex items-center justify-between mb-6">
-                  <div className="flex items-center gap-3">
-                    <Network size={18} className="text-blue-400" />
-                    <span className="text-[10px] font-black uppercase text-slate-400 tracking-widest leading-none">Local Explanations</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => setActiveExplainTab('anchors')}
-                      className={`px-3 py-1.5 rounded-full border text-[10px] font-black uppercase tracking-widest transition-all ${
-                        activeExplainTab === 'anchors'
-                          ? 'border-blue-500/40 bg-blue-600/20 text-blue-200'
-                          : 'border-white/10 bg-slate-950/40 text-slate-500 hover:text-slate-300'
-                      }`}
-                    >
-                      Anchors
-                    </button>
-                    <button
-                      onClick={() => setActiveExplainTab('tree')}
-                      className={`px-3 py-1.5 rounded-full border text-[10px] font-black uppercase tracking-widest transition-all ${
-                        activeExplainTab === 'tree'
-                          ? 'border-blue-500/40 bg-blue-600/20 text-blue-200'
-                          : 'border-white/10 bg-slate-950/40 text-slate-500 hover:text-slate-300'
-                      }`}
-                    >
-                      Decision Tree
-                    </button>
-                  </div>
-                </div>
-
-                {activeExplainTab === 'anchors' ? (
-                  anchorsQuery.isPending && !anchors ? (
-                    <PanelSpinner label="Loading Anchors…" />
-                  ) : anchorsQuery.isError ? (
-                    <div className="py-12 text-center text-sm text-red-400 font-mono">
-                      Anchors request failed: {anchorsQuery.error?.message ?? 'unknown error'}
-                    </div>
-                  ) : (
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-3 gap-3">
-                      <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
-                        <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">Prediction</div>
-                        <div className={`text-sm font-black mt-1 ${
-                          anchors?.prediction === 'Approved' 
-                            ? 'text-green-400' 
-                            : anchors?.prediction === 'Rejected' 
-                              ? 'text-red-400' 
-                              : 'text-white'
-                        }`}>
-                          {anchors?.prediction ?? '-'}
+                <div
+                  className="flex flex-col px-4 pb-5 pt-4 sm:px-5 sm:pb-6"
+                  role="tabpanel"
+                  aria-labelledby={`explain-tab-${explainView}`}
+                >
+                  {explainView === 'shap' && (
+                    <div className="relative space-y-1 py-1">
+                      {shapQuery.isPending && !shap ? (
+                        <PanelSpinner label="Loading SHAP…" />
+                      ) : shapQuery.isError ? (
+                        <div className="py-8 text-center text-sm text-red-400 font-mono">
+                          SHAP request failed: {shapQuery.error?.message ?? 'unknown error'}
                         </div>
-                      </div>
-                      <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
-                        <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">Confidence</div>
-                        <div className="text-sm font-black text-white mt-1">
-                          {typeof anchors?.confidence === 'number' ? `${(anchors.confidence * 100).toFixed(1)}%` : '-'}
-                        </div>
-                      </div>
-                      <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
-                        <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">Coverage</div>
-                        <div className="text-sm font-black text-white mt-1">
-                          {typeof anchors?.coverage === 'number' ? `${(anchors.coverage * 100).toFixed(1)}%` : '-'}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="space-y-2 max-h-104 overflow-y-auto pr-2 custom-scrollbar">
-                      {(anchors?.anchors || []).length === 0 ? (
-                        <div className="text-[11px] font-mono text-slate-500">No anchors available for this sample.</div>
+                      ) : shap?.error ? (
+                        <div className="py-8 text-center text-sm text-amber-400 font-mono">{shap.error}</div>
                       ) : (
-                        anchors.anchors.map((rule, idx) => {
-                          const conditionMap = {
-                            '<=': 'less or equal',
-                            '>=': 'greater or equal',
-                            '>': 'greater',
-                            '<': 'lesser',
-                            '==': 'equal'
-                          };
-
-                          const readableCondition = conditionMap[rule.condition] || rule.condition;
-
-                          return (
-                            <div key={`${rule.feature}-${idx}`} className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
-                              <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold mb-1">
-                                Rule {idx + 1} - Weight {typeof rule.importance === 'number' ? `${(rule.importance * 100).toFixed(1)}%` : '-'}
+                        <>
+                          <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/10 border-l border-dashed z-0" />
+                          {(shap?.feature_names ?? []).map((name, i) => {
+                            const val = shap.shap_values[i];
+                            const isPos = val > 0;
+                            const maxAbsVal = Math.max(...shap.shap_values.map(Math.abs), 0.1);
+                            const widthPercent = (Math.abs(val) / maxAbsVal) * 35;
+                            return (
+                              <div key={name} className="relative flex items-center w-full h-10 z-10">
+                                {!isPos && (
+                                  <div className="absolute left-0 w-[42%] text-left text-[10px] font-mono uppercase text-emerald-500/80">
+                                    {name.replace(/_/g, ' ')}
+                                  </div>
+                                )}
+                                <div
+                                  className={`absolute h-5 rounded-sm ${isPos ? 'bg-amber-500 shadow-[0_0_10px_rgba(245,158,11,0.2)]' : 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.2)]'}`}
+                                  style={{
+                                    width: `${widthPercent}%`,
+                                    left: isPos ? '50%' : 'auto',
+                                    right: !isPos ? '50%' : 'auto',
+                                  }}
+                                >
+                                  <span
+                                    className={`absolute text-[9px] font-black font-mono ${isPos ? 'left-full ml-3 text-amber-400' : 'right-full mr-3 text-emerald-400'}`}
+                                  >
+                                    {isPos ? '+' : ''}
+                                    {val.toFixed(4)}
+                                  </span>
+                                </div>
+                                {isPos && (
+                                  <div className="absolute right-0 w-[42%] text-right text-[10px] font-mono uppercase text-amber-500/80">
+                                    {name.replace(/_/g, ' ')}
+                                  </div>
+                                )}
                               </div>
-                              <div className="text-sm font-mono text-slate-200">
-                                {rule.feature} <span className="text-indigo-400 italic font-sans">{readableCondition}</span>
-                              </div>
-                            </div>
-                          );
-                        })
+                            );
+                          })}
+                        </>
                       )}
                     </div>
+                  )}
+
+                  {explainView === 'anchors' &&
+                    (anchorsQuery.isPending && !anchors ? (
+                      <PanelSpinner label="Loading Anchors…" />
+                    ) : anchorsQuery.isError ? (
+                      <div className="py-12 text-center text-sm text-red-400 font-mono">
+                        Anchors request failed: {anchorsQuery.error?.message ?? 'unknown error'}
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-3 gap-3">
+                          <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
+                            <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">Prediction</div>
+                            <div
+                              className={`text-sm font-black mt-1 ${
+                                anchors?.prediction === 'Approved'
+                                  ? 'text-green-400'
+                                  : anchors?.prediction === 'Rejected'
+                                    ? 'text-red-400'
+                                    : 'text-white'
+                              }`}
+                            >
+                              {anchors?.prediction ?? '-'}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
+                            <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">Confidence</div>
+                            <div className="text-sm font-black text-white mt-1">
+                              {typeof anchors?.confidence === 'number' ? `${(anchors.confidence * 100).toFixed(1)}%` : '-'}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
+                            <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">Coverage</div>
+                            <div className="text-sm font-black text-white mt-1">
+                              {typeof anchors?.coverage === 'number' ? `${(anchors.coverage * 100).toFixed(1)}%` : '-'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-2 max-h-104 overflow-y-auto pr-2 custom-scrollbar">
+                          {(anchors?.anchors || []).length === 0 ? (
+                            <div className="text-[11px] font-mono text-slate-500">No anchors available for this sample.</div>
+                          ) : (
+                            anchors.anchors.map((rule, idx) => {
+                              return (
+                                <div key={`${rule.feature}-${idx}`} className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
+                                  <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold mb-1">
+                                    Rule {idx + 1} - Weight{' '}
+                                    {typeof rule.importance === 'number' ? `${(rule.importance * 100).toFixed(1)}%` : '-'}
+                                  </div>
+                                  <div className="font-sans text-sm leading-snug text-slate-200">
+                                    <AnchorReadableSentence feature={rule.feature} condition={rule.condition} />
+                                  </div>
+                                  {rule.rule && rule.rule !== `${rule.feature} ${rule.condition}`.trim() ? (
+                                    <div className="text-[10px] font-mono text-slate-500 mt-1.5">{rule.rule}</div>
+                                  ) : null}
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    ))}
+
+                  {explainView === 'tree' &&
+                    (localExplainQuery.isPending && !localExplainQuery.data ? (
+                      <PanelSpinner label="Loading Decision Tree…" />
+                    ) : localExplainQuery.isError ? (
+                      <div className="py-16 text-center text-sm text-red-400 font-mono">
+                        Decision tree request failed: {localExplainQuery.error?.message ?? 'unknown error'}
+                      </div>
+                    ) : localExplainQuery.data?.error ? (
+                      <div className="py-16 text-center text-sm text-amber-400 font-mono">{localExplainQuery.data.error}</div>
+                    ) : (
+                      <div className="h-150 w-full min-h-90">
+                        <ReactFlow
+                          nodes={flowNodes}
+                          edges={flowEdges}
+                          nodeTypes={nodeTypes}
+                          style={{ backgroundColor: 'transparent' }}
+                          fitView
+                          fitViewOptions={{
+                            padding: 0.25,
+                            includeHiddenNodes: false,
+                          }}
+                          nodesDraggable={false}
+                          panOnDrag={false}
+                          zoomOnScroll={false}
+                          zoomOnPinch={false}
+                          colorMode="dark"
+                          proOptions={{ hideAttribution: true }}
+                        >
+                          <Background color="#020617" gap={30} size={1} style={{ backgroundColor: '#070d1f' }} />
+                        </ReactFlow>
+                      </div>
+                    ))}
                   </div>
-                  )
-                ) : localExplainQuery.isPending && !localExplainQuery.data ? (
-                  <PanelSpinner label="Loading Decision Tree…" />
-                ) : localExplainQuery.isError ? (
-                  <div className="py-16 text-center text-sm text-red-400 font-mono">
-                    Decision tree request failed: {localExplainQuery.error?.message ?? 'unknown error'}
-                  </div>
-                ) : localExplainQuery.data?.error ? (
-                  <div className="py-16 text-center text-sm text-amber-400 font-mono">{localExplainQuery.data.error}</div>
-                ) : (
-                  <div className="h-150 w-full">
-                    <ReactFlow
-                      nodes={flowNodes}
-                      edges={flowEdges}
-                      nodeTypes={nodeTypes}
-                      style={{ backgroundColor: 'transparent' }}
-                      fitView
-                      fitViewOptions={{ 
-                        padding: 0.25,
-                        includeHiddenNodes: false
-                      }}
-                      nodesDraggable={false}
-                      panOnDrag={false}
-                      zoomOnScroll={false}
-                      zoomOnPinch={false}
-                      colorMode="dark"
-                      proOptions={{ hideAttribution: true }}
-                    >
-                      <Background 
-                        color="#020617" 
-                        gap={30} 
-                        size={1} 
-                        style={{ backgroundColor: '#070d1f' }}
-                      />
-                    </ReactFlow>
-                  </div>
-                )}
-              </div>
+                </div>
             </>
           )}
         </div>

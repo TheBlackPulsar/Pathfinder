@@ -247,11 +247,17 @@ def feature_importance_route(model_type: str = "scout", part_id: int = 1):
 def analysis_data_route(feature_name: str, model_type: str = "scout", part_id: int = 1):
     X_background = ai._get_background_data(model_type, part_id)
 
+    if X_background is None or len(X_background) == 0:
+        raise HTTPException(status_code=404, detail="Analysis could not be generated.")
+
     data = ai.get_feature_effect_data(X_background, feature_name, model_type, part_id)
 
     if not data:
         raise HTTPException(status_code=404, detail="Analysis could not be generated.")
-        
+
+    if isinstance(data, dict) and data.get("error"):
+        raise HTTPException(status_code=400, detail=str(data["error"]))
+
     return data
 
 @router.get("/confusion_matrix")

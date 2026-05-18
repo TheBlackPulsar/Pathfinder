@@ -10,7 +10,83 @@ import {
 
 import { API_V1_BASE } from '../lib/apiConfig';
 
-const ModelInsightsView = ({ availablePartIds = [] }) => {
+/** Human-readable axis titles; matches backend SCOUT_FEATURES / JUDGE_FEATURES. */
+const FEATURE_AXIS_META = {
+  price: { short: 'Price', unit: '€' },
+  reliability: { short: 'Reliability', unit: 'score' },
+  lead_time_days: { short: 'Lead time', unit: 'days' },
+  country_risk: { short: 'Country risk', unit: 'score' },
+  co2_per_unit: { short: 'CO₂ per unit', unit: 'kg' },
+  discount_threshold: { short: 'Discount threshold', unit: '€' },
+  discount_percent: { short: 'Discount', unit: '%' },
+  tech_stack_score: { short: 'Tech stack score', unit: '0–1' },
+  tech_diversity: { short: 'Tech diversity', unit: 'count' },
+  norm_mismatch: { short: 'Norm mismatch', unit: 'normalized' },
+  max_country_risk: { short: 'Max country risk', unit: 'score' },
+  avg_reliability: { short: 'Avg reliability', unit: 'score' },
+  total_cost_norm: { short: 'Total cost', unit: 'normalized' },
+  avg_co2_impact: { short: 'Avg CO₂ impact', unit: 'kg' },
+  avg_tech_level: { short: 'Avg tech level', unit: 'score' },
+  risk_reliability_ratio: { short: 'Risk / reliability', unit: 'ratio' },
+  cost_co2_interaction: { short: 'Cost × CO₂ interaction', unit: 'score' },
+};
+
+const AXIS_LABEL_STYLE = { fill: '#94a3b8', fontSize: 11, fontWeight: 600 };
+
+function humanizeFeatureName(name) {
+  if (!name) return '';
+  return name.replace(/_/g, ' ');
+}
+
+function getAleXAxisLabel(featureName) {
+  const meta = FEATURE_AXIS_META[featureName];
+  if (meta) return `${meta.short} (${meta.unit})`;
+  const h = humanizeFeatureName(featureName);
+  return h ? `${h} (feature value)` : 'Feature value';
+}
+
+function getCategoricalXAxisLabel(featureName) {
+  const meta = FEATURE_AXIS_META[featureName];
+  if (meta) return `${meta.short} (category)`;
+  const h = humanizeFeatureName(featureName);
+  return h ? `${h} (category)` : 'Category';
+}
+
+function AleTooltip({ active, payload }) {
+  if (!active || !payload?.length) return null;
+  const point = payload[0]?.payload;
+  if (!point) return null;
+
+  const xVal = Number(point.x);
+  const yVal = Number(point.y);
+  const yColor = yVal > 0 ? '#22c55e' : yVal < 0 ? '#ef4444' : '#94a3b8';
+
+  return (
+    <div className="rounded-2xl border border-slate-800 bg-slate-950 px-4 py-3 text-xs shadow-lg">
+      <p className="font-mono text-white">
+        <span className="font-semibold">x:</span>{' '}
+        {Number.isFinite(xVal)
+          ? xVal.toLocaleString(undefined, { maximumFractionDigits: 4 })
+          : '—'}
+      </p>
+      <p className="mt-1 font-mono" style={{ color: yColor }}>
+        <span className="font-semibold">y:</span>{' '}
+        {Number.isFinite(yVal)
+          ? yVal.toLocaleString(undefined, { maximumSignificantDigits: 5 })
+          : '—'}
+      </p>
+    </div>
+  );
+}
+
+/** Matches dashboard column headers: `part_name` from first supplier row, else `Part {id}`. */
+function scoutMaterialLabel(partId, scoutPartLabels) {
+  const name = scoutPartLabels?.[partId];
+  if (name != null && String(name).trim() !== '') return String(name).trim();
+  return `Part ${partId}`;
+}
+
+const ModelInsightsView = ({ availablePartIds = [], scoutPartLabels = {} }) => {
   const [modelType, setModelType] = useState('scout');
   const [selectedPart, setSelectedPart] = useState(availablePartIds[0] || 1);
   const [showModeSelector, setShowModeSelector] = useState(false);
@@ -26,9 +102,11 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
   }, [availablePartIds, selectedPart]);
 
   const partQueryParam = modelType === 'scout' ? `&part_id=${selectedPart}` : '';
+  /** Judge responses do not depend on scout part_id; stable key avoids redundant precache/cache rows. */
+  const cachePartKey = modelType === 'judge' ? 'judge' : selectedPart;
 
   const importanceQuery = useQuery({
-    queryKey: ['feature_importance', modelType, selectedPart],
+    queryKey: ['feature_importance', modelType, cachePartKey],
     queryFn: async () => {
       const res = await fetch(`${API_V1_BASE}/feature_importance?model_type=${modelType}${partQueryParam}`);
       if (!res.ok) throw new Error('feature_importance failed');
@@ -38,7 +116,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
   });
 
   const cmQuery = useQuery({
-    queryKey: ['confusion_matrix', modelType, selectedPart],
+    queryKey: ['confusion_matrix', modelType, cachePartKey],
     queryFn: async () => {
       const res = await fetch(`${API_V1_BASE}/confusion_matrix?model_type=${modelType}${partQueryParam}`);
       if (!res.ok) throw new Error('confusion_matrix failed');
@@ -59,7 +137,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
   const isLoading = importanceQuery.isPending || cmQuery.isPending;
 
   const detailQuery = useQuery({
-    queryKey: ['analysis_data', activeDetail?.name, modelType, selectedPart],
+    queryKey: ['analysis_data', activeDetail?.name, modelType, cachePartKey],
     queryFn: async () => {
       const params = new URLSearchParams({
         feature_name: activeDetail.name,
@@ -162,8 +240,13 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
             >
               <div className="flex flex-col items-start">
                 <span className="text-[7px] font-bold text-slate-500 tracking-[0.3em] uppercase">Current View</span>
-                <span className="text-sm font-black text-white uppercase italic">
-                  {modelType === 'scout' ? `Scout (Part ${selectedPart.toString().padStart(2, '0')})` : 'Judge'}
+                <span
+                  className="text-sm font-black text-white uppercase italic truncate max-w-[min(20rem,calc(100vw-14rem))] text-right"
+                  title={modelType === 'scout' ? scoutMaterialLabel(selectedPart, scoutPartLabels) : undefined}
+                >
+                  {modelType === 'scout'
+                    ? `Scout (${scoutMaterialLabel(selectedPart, scoutPartLabels)})`
+                    : 'Judge'}
                 </span>
               </div>
               <ChevronDown size={14} className={`text-slate-500 transition-transform ${showModeSelector ? 'rotate-180 text-blue-400' : ''}`} />
@@ -194,7 +277,7 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
                   </button>
 
                   <div className="absolute left-full top-0 ml-2 w-48 bg-slate-900 border border-white/10 shadow-2xl rounded-2xl p-2 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-70">
-                    <div className="text-[8px] font-black text-slate-600 uppercase tracking-widest mb-2 px-2">Select Part</div>
+                    <div className="text-[8px] font-black text-slate-600 uppercase tracking-widest mb-2 px-2">Material</div>
                     <div className="bg-slate-950 border border-white/5 rounded-xl p-1 max-h-60 overflow-y-auto custom-scrollbar">
                       {availablePartIds.map(id => (
                         <button
@@ -205,13 +288,14 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
                             setSelectedPart(id); 
                             setShowModeSelector(false); 
                           }}
-                          className={`block w-full text-left px-4 py-2.5 rounded-lg text-[9px] font-bold uppercase tracking-widest transition-colors ${
+                          title={scoutMaterialLabel(id, scoutPartLabels)}
+                          className={`block w-full text-left px-4 py-2.5 rounded-lg text-[9px] font-bold uppercase tracking-widest transition-colors truncate max-w-full ${
                             selectedPart === id 
                               ? 'text-blue-100 bg-blue-900/50' 
                               : 'text-slate-500 hover:text-white hover:bg-white/5'
                           }`}
                         >
-                          Part {id.toString().padStart(2, '0')}
+                          {scoutMaterialLabel(id, scoutPartLabels)}
                         </button>
                       ))}
                     </div>
@@ -239,7 +323,10 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
                   <div className="flex justify-between items-center text-[13px] font-mono uppercase tracking-tighter text-slate-500">
                     <span className="text-slate-200 flex items-center gap-2">
                       {item.name.replace(/_/g, ' ')}
-                      <ChevronRight size={14} className="opacity-0 group-hover:opacity-100 transition-opacity text-blue-500" />
+                      <ChevronRight
+                        size={14}
+                        className="shrink-0 text-blue-500 opacity-35 transition-all duration-200 group-hover:opacity-100 group-hover:text-blue-400"
+                      />
                     </span>
                     <span className="text-blue-400 font-bold">{(item.value * 100).toFixed(1)}%</span>
                   </div>
@@ -322,18 +409,58 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
                   <div className="h-full min-h-90 w-full">
                     <ResponsiveContainer width="100%" height="100%" minHeight={360}>
                       {detailChartType === 'categorical' ? (
-                        <BarChart data={detailChartData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
+                        <BarChart
+                          data={detailChartData}
+                          margin={{ top: 12, right: 24, left: 28, bottom: 40 }}
+                        >
                           <CartesianGrid strokeDasharray="3 3" stroke="#ffffff05" vertical={false} />
-                          <XAxis dataKey="x" stroke="#475569" fontSize={12} tickLine={false} axisLine={false} />
-                          <YAxis stroke="#475569" fontSize={12} tickLine={false} axisLine={false} domain={['auto', 'auto']} />
+                          <XAxis
+                            dataKey="x"
+                            stroke="#475569"
+                            fontSize={12}
+                            tickLine={false}
+                            axisLine={false}
+                            label={{
+                              value: getCategoricalXAxisLabel(activeDetail.name),
+                              position: 'insideBottom',
+                              offset: -2,
+                              fill: AXIS_LABEL_STYLE.fill,
+                              fontSize: AXIS_LABEL_STYLE.fontSize,
+                              fontWeight: AXIS_LABEL_STYLE.fontWeight,
+                            }}
+                          />
+                          <YAxis
+                            stroke="#475569"
+                            fontSize={12}
+                            tickLine={false}
+                            axisLine={false}
+                            domain={[0, 1]}
+                            tickFormatter={(v) => `${(v * 100).toFixed(0)}%`}
+                            label={{
+                              value: 'Mean predicted probability',
+                              angle: -90,
+                              position: 'insideLeft',
+                              offset: 8,
+                              fill: AXIS_LABEL_STYLE.fill,
+                              fontSize: AXIS_LABEL_STYLE.fontSize,
+                              fontWeight: AXIS_LABEL_STYLE.fontWeight,
+                            }}
+                          />
                           <Tooltip 
                             cursor={{ fill: '#ffffff05' }} 
                             contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e293b', borderRadius: '1rem' }} 
+                            formatter={(value) => [
+                              `${(Number(value) * 100).toFixed(1)}%`,
+                              'Mean probability',
+                            ]}
                           />
                           <Bar dataKey="y" fill="#3b82f6" radius={[4, 4, 0, 0]} />
                         </BarChart>
                       ) : (
-                        <AreaChart data={detailChartData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
+                        <AreaChart
+                          data={detailChartData}
+                          margin={{ top: 12, right: 24, left: 28, bottom: 40 }}
+                        >
                           <defs>
                             <linearGradient id="alePositiveFill" x1="0" y1="0" x2="0" y2="1">
                               <stop offset="5%" stopColor="#22c55e" stopOpacity={0.35}/>
@@ -345,12 +472,40 @@ const ModelInsightsView = ({ availablePartIds = [] }) => {
                             </linearGradient>
                           </defs>
                           <CartesianGrid strokeDasharray="3 3" stroke="#ffffff05" vertical={false} />
-                          <XAxis dataKey="x" type="number" domain={['dataMin', 'dataMax']} stroke="#475569" fontSize={12} tickLine={false} axisLine={false} />
-                          <YAxis stroke="#475569" fontSize={12} tickLine={false} axisLine={false} />
-                          <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="4 4" />
-                          <Tooltip 
-                            contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e293b', borderRadius: '1rem' }} 
+                          <XAxis
+                            dataKey="x"
+                            type="number"
+                            domain={['dataMin', 'dataMax']}
+                            stroke="#475569"
+                            fontSize={12}
+                            tickLine={false}
+                            axisLine={false}
+                            label={{
+                              value: getAleXAxisLabel(activeDetail.name),
+                              position: 'insideBottom',
+                              offset: -2,
+                              fill: AXIS_LABEL_STYLE.fill,
+                              fontSize: AXIS_LABEL_STYLE.fontSize,
+                              fontWeight: AXIS_LABEL_STYLE.fontWeight,
+                            }}
                           />
+                          <YAxis
+                            stroke="#475569"
+                            fontSize={12}
+                            tickLine={false}
+                            axisLine={false}
+                            label={{
+                              value: 'Accumulated local effect (Δ probability)',
+                              angle: -90,
+                              position: 'insideLeft',
+                              offset: 4,
+                              fill: AXIS_LABEL_STYLE.fill,
+                              fontSize: AXIS_LABEL_STYLE.fontSize,
+                              fontWeight: AXIS_LABEL_STYLE.fontWeight,
+                            }}
+                          />
+                          <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="4 4" />
+                          <Tooltip content={<AleTooltip />} />
                           <Area 
                             type="monotone" 
                             dataKey="yPos" 

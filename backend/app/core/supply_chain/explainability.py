@@ -51,6 +51,41 @@ def get_background_data(data_path: str, prepare_scout_fn: Callable[[pd.DataFrame
     return None
 
 
+def get_judge_background_data(
+    data_path: str,
+    prepare_scout_fn: Callable[[pd.DataFrame], pd.DataFrame],
+    judge_bundle_features_fn: Callable[[pd.DataFrame], dict],
+    judge_feature_names: list[str],
+    n_samples: int = 600,
+    bundle_size: int = 15,
+    random_state: int = 42,
+) -> pd.DataFrame | None:
+    """Random supplier bundles → judge feature rows (same construction idea as judge training)."""
+    if not os.path.exists(data_path):
+        return None
+    df_full = pd.read_csv(data_path)
+    df_full = prepare_scout_fn(df_full)
+    n_rows = len(df_full)
+    if n_rows == 0:
+        return None
+
+    rng = np.random.default_rng(random_state)
+    bs = min(bundle_size, n_rows)
+    rows: list[dict] = []
+    for _ in range(n_samples):
+        idx = rng.choice(n_rows, size=bs, replace=n_rows < bs)
+        sample_df = df_full.iloc[idx]
+        try:
+            feats = judge_bundle_features_fn(sample_df)
+            rows.append({k: float(feats[k]) for k in judge_feature_names})
+        except (KeyError, TypeError, ValueError):
+            continue
+
+    if not rows:
+        return None
+    return pd.DataFrame(rows)
+
+
 def _predictor_for_effects(
     model_type: str,
     part_id: int,

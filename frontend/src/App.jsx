@@ -1,5 +1,5 @@
 // Pathfinder shell: dashboard grid + POST evaluate (uncached); React Query holds dashboard (~5m) and settings until invalidated.
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { 
   RefreshCcw, ShieldCheck, ChevronDown, LayoutDashboard, 
@@ -13,6 +13,7 @@ import SettingsView from './components/SettingsView';
 import LocalizationView from './components/LocalizationView';
 import { API_V1_BASE } from './lib/apiConfig';
 import { fetchDashboard, fetchSettingsPayload, invalidateSupplyChainCaches } from './lib/backendApi';
+import { runSupplyChainIdlePrecache } from './lib/supplyChainIdlePrecache';
 
 const API_BASE = API_V1_BASE;
 
@@ -50,6 +51,8 @@ const App = () => {
   const [generationProgress, setGenerationProgress] = useState(0);
   const [complianceYaml, setComplianceYaml] = useState('{}'); 
   const [isValidYaml, setIsValidYaml] = useState(true);
+  /** Always hold latest editor/server YAML so save reads the same bytes the user sees (state can lag one tick). */
+  const complianceYamlRef = useRef(complianceYaml);
   const [config, setConfig] = useState(null);
   const [settings, setSettings] = useState(null);
   
@@ -66,7 +69,10 @@ const App = () => {
     'tech_stack'
   ]);
   const cardRefs = useRef({});
+  /** Paths SVG shares this box with the grid; rects must be relative to this root (not offsetParent). */
+  const dashboardPathsRootRef = useRef(null);
   const progressPollingRef = useRef({ training: null, generation: null });
+  const userBackendBusyRef = useRef(false);
 
   const dashboardQuery = useQuery({
     queryKey: ['dashboard'],
@@ -115,7 +121,54 @@ const App = () => {
     if (!payload) return;
     setSettings(payload.data);
     setComplianceYaml(payload.raw);
+    complianceYamlRef.current = payload.raw;
+    try {
+      jsyaml.load(payload.raw);
+      setIsValidYaml(true);
+    } catch {
+      setIsValidYaml(false);
+    }
   }, [settingsQuery.data]);
+
+  userBackendBusyRef.current =
+    isEvaluating ||
+    isGenerating ||
+    isUploading ||
+    isTraining ||
+    isSaving;
+
+  const dashboardPartIds = useMemo(
+    () => Object.keys(data).map(Number).sort((a, b) => a - b),
+    [data],
+  );
+  /** Same material labels as dashboard column headers (`part_name` fallback). */
+  const scoutPartLabelsById = useMemo(() => {
+    const m = {};
+    for (const pId of Object.keys(data).map(Number)) {
+      m[pId] = data[pId]?.[0]?.part_name || `Part ${pId}`;
+    }
+    return m;
+  }, [data]);
+  const dashboardCandidatesFlat = useMemo(() => Object.values(data).flat().slice(0, 25), [data]);
+
+  useEffect(() => {
+    if (!dashboardQuery.isSuccess || dashboardPartIds.length === 0) return;
+    const ac = new AbortController();
+    runSupplyChainIdlePrecache({
+      queryClient,
+      partIds: dashboardPartIds,
+      flatCandidates: dashboardCandidatesFlat,
+      signal: ac.signal,
+      getExtraBusy: () => userBackendBusyRef.current,
+    }).catch(() => {});
+    return () => ac.abort();
+  }, [
+    queryClient,
+    dashboardQuery.isSuccess,
+    dashboardQuery.dataUpdatedAt,
+    dashboardPartIds,
+    dashboardCandidatesFlat,
+  ]);
 
   const stopProgressPolling = (kind) => {
     const timerId = progressPollingRef.current[kind];
@@ -202,6 +255,7 @@ const App = () => {
     queryClient.setQueryData(['settings'], { data: result.data, raw: result.raw });
     setSettings(result.data);
     setComplianceYaml(result.raw);
+    complianceYamlRef.current = result.raw;
     setIsValidYaml(true);
   };
 
@@ -251,6 +305,7 @@ const App = () => {
   };
 
   const handleConfigChange = (newVal) => {
+    complianceYamlRef.current = newVal;
     setComplianceYaml(newVal);
     try {
       jsyaml.load(newVal);
@@ -263,7 +318,13 @@ const App = () => {
   const handleSave = async ({ requiresRetraining = false } = {}) => {
     setIsSaving(true);
     try {
-      const currentConfig = jsyaml.load(complianceYaml);
+      const rawYaml = complianceYamlRef.current;
+      let currentConfig;
+      try {
+        currentConfig = jsyaml.load(rawYaml);
+      } catch (e) {
+        throw new Error(`YAML is not valid: ${e.message ?? e}`);
+      }
       currentConfig.inventory_settings.part_specific_quantities = settings.inventory_settings.part_specific_quantities; // wizard wins over raw YAML
       const updatedYaml = jsyaml.dump(currentConfig);
       
@@ -293,13 +354,17 @@ const App = () => {
   };
 
   const updateCoords = () => {
+    const root = dashboardPathsRootRef.current;
+    if (!root) return;
+    const rootRect = root.getBoundingClientRect();
     const newCoords = {};
-    Object.keys(cardRefs.current).forEach(key => {
+    Object.keys(cardRefs.current).forEach((key) => {
       const el = cardRefs.current[key];
       if (el) {
+        const r = el.getBoundingClientRect();
         newCoords[key] = {
-          x: el.offsetLeft + el.offsetWidth / 2,
-          y: el.offsetTop + el.offsetHeight / 2
+          x: r.left + r.width / 2 - rootRect.left,
+          y: r.top + r.height / 2 - rootRect.top,
         };
       }
     });
@@ -337,9 +402,16 @@ const App = () => {
       }
     });
     return (
-      <path d={pathD} stroke={color} strokeWidth="3" fill="none" 
-            strokeDasharray={isDashed ? "8,8" : "0"} 
-            className="transition-all duration-700 opacity-20" />
+      <path
+        d={pathD}
+        stroke={color}
+        strokeWidth="4.5"
+        fill="none"
+        strokeDasharray={isDashed ? '14 10' : '0'}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="transition-all duration-700 opacity-60"
+      />
     );
   };
 
@@ -366,8 +438,9 @@ const App = () => {
   const renderDashboardView = () => (
     <div className="animate-in fade-in duration-700">
       
-      <div className="sticky top-0 z-40 pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
-        <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto min-h-20">
+      <div className="sticky top-0 z-40 overflow-visible pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
+        <div className="relative mx-auto max-w-6xl px-1 sm:px-0">
+        <div className="flex min-h-20 w-full items-center justify-between rounded-4xl border border-white/10 bg-slate-900/40 py-3 px-6 shadow-2xl ring-1 ring-white/5 sm:px-8">
           <div className="space-y-1">
             <h1 className="text-3xl font-black italic tracking-tighter uppercase leading-none text-white flex items-center gap-4">
               <Route size={20} className="text-blue-400" />
@@ -382,7 +455,7 @@ const App = () => {
 
           <div className="flex gap-8 items-center">
             <div className="text-right px-6 border-r border-white/5">
-              <span className="text-[8px] font-bold text-slate-600 uppercase block mb-1 tracking-widest">
+              <span className="text-[8px] font-bold text-slate-400 uppercase block mb-1 tracking-widest">
                 Cost: User / AI
               </span>
               <div className="flex items-baseline gap-2">
@@ -391,19 +464,19 @@ const App = () => {
                     ? 'text-emerald-400'
                     : evaluation?.calculator?.total_cost > aiEvaluation?.calculator?.total_cost 
                       ? 'text-amber-500'
-                      : 'text-slate-600'
+                      : 'text-slate-400'
                 }`}>
                   {evaluation?.calculator?.total_cost?.toLocaleString()}€
                 </span>
-                <span className="text-lg text-slate-800">/</span>
-                <span className="text-lg font-mono text-slate-600">
+                <span className="text-lg text-slate-400">/</span>
+                <span className="text-lg font-mono text-slate-400">
                   {aiEvaluation?.calculator?.total_cost?.toLocaleString()}€
                 </span>
               </div>
             </div>
 
             <div className="text-right">
-              <span className="text-[8px] font-bold text-slate-600 uppercase block mb-1 tracking-widest">
+              <span className="text-[8px] font-bold text-slate-400 uppercase block mb-1 tracking-widest">
                 Stability: User / AI
               </span>
               <div className="flex items-baseline gap-2">
@@ -412,12 +485,12 @@ const App = () => {
                     ? 'text-emerald-400'
                     : evaluation?.judge?.risk_score > aiEvaluation?.judge?.risk_score 
                       ? 'text-amber-500'
-                      : 'text-slate-600'
+                      : 'text-slate-400'
                 }`}>
                   {((1 - (evaluation?.judge?.risk_score || 0)) * 100).toFixed(1)}%
                 </span>
-                <span className="text-lg text-slate-800">/</span>
-                <span className="text-lg font-mono text-slate-600">
+                <span className="text-lg text-slate-400">/</span>
+                <span className="text-lg font-mono text-slate-400">
                   {((1 - (aiEvaluation?.judge?.risk_score || 0)) * 100).toFixed(1)}%
                 </span>
               </div>
@@ -431,38 +504,29 @@ const App = () => {
             </button>
           </div>
         </div>
-      </div>
 
-      {isLoading ? (
-        <div className="mt-8 h-[70vh] flex flex-col items-center justify-center bg-slate-900/20 rounded-[3rem] border border-white/5 border-dashed">
-          <RefreshCcw className="animate-spin text-blue-500 mb-6" size={40} />
-          <p className="font-mono text-[10px] text-slate-500 tracking-[0.5em] uppercase">Loading Dashboard...</p>
-        </div>
-      ) : (
-      <div className="relative mt-8">
-        <div className="mb-5 flex items-center justify-end pr-1 relative">
+        <div className="pointer-events-auto absolute left-full top-1/2 z-40 ml-3 -translate-y-1/2">
           <button
+            type="button"
             onClick={() => setShowCardFieldFilters((prev) => !prev)}
-            className={`p-2 rounded-lg border transition-all ${
-              showCardFieldFilters || visibleCardFields.length < cardFieldConfig.length
-                ? 'border-blue-500/40 bg-blue-600/20 text-blue-300'
-                : 'border-white/10 bg-slate-950/40 text-slate-400 hover:text-white'
-            }`}
+            className="inline-flex size-14 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-slate-950/50 text-slate-300 transition-all hover:text-white"
             aria-label="Toggle card field filters"
             title="Filter visible card fields"
+            aria-expanded={showCardFieldFilters}
           >
-            <SlidersHorizontal size={13} />
+            <SlidersHorizontal size={24} className="shrink-0 text-current" strokeWidth={2} aria-hidden />
           </button>
 
           {showCardFieldFilters && (
-            <div className="absolute right-0 top-12 z-40 w-[34rem] bg-slate-900/95 border border-white/10 rounded-2xl p-4 shadow-2xl backdrop-blur-md">
-              <div className="flex items-center mb-3">
-                <div className="text-[10px] uppercase tracking-widest text-slate-400 font-bold">
+            <div className="absolute right-0 top-full z-50 mt-2 w-136 rounded-2xl border border-white/10 bg-slate-900/95 p-4 shadow-2xl backdrop-blur-md">
+              <div className="mb-3 flex items-center">
+                <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
                   Card Fields ({visibleCardFields.length}/{cardFieldConfig.length})
                 </div>
                 <button
+                  type="button"
                   onClick={() => setVisibleCardFields(cardFieldConfig.map((f) => f.id))}
-                  className="ml-auto text-[10px] px-3 py-1.5 rounded-full border border-white/10 bg-slate-950/50 text-slate-300 hover:text-white transition-all uppercase tracking-wide font-bold"
+                  className="ml-auto inline-flex min-h-[44px] items-center justify-center rounded-full border border-white/10 bg-slate-950/50 px-4 py-3 text-[10px] font-bold uppercase tracking-wide text-slate-300 transition-all hover:text-white"
                 >
                   Reset
                 </button>
@@ -473,8 +537,9 @@ const App = () => {
                   return (
                     <button
                       key={field.id}
+                      type="button"
                       onClick={() => toggleCardField(field.id)}
-                      className={`text-[10px] px-3 py-1.5 rounded-full border transition-all font-bold uppercase tracking-wide ${
+                      className={`rounded-full border px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide transition-all ${
                         isActive
                           ? 'border-blue-500/40 bg-blue-600/20 text-blue-200'
                           : 'border-white/10 bg-slate-950/40 text-slate-500 hover:text-slate-300'
@@ -488,93 +553,102 @@ const App = () => {
             </div>
           )}
         </div>
+        </div>
+      </div>
 
+      {isLoading ? (
+        <div className="mt-8 h-[70vh] flex flex-col items-center justify-center bg-slate-900/20 rounded-[3rem] border border-white/5 border-dashed">
+          <RefreshCcw className="animate-spin text-blue-500 mb-6" size={40} />
+          <p className="font-mono text-[10px] text-slate-500 tracking-[0.5em] uppercase">Loading Dashboard...</p>
+        </div>
+      ) : (
+      <div ref={dashboardPathsRootRef} className="relative mt-8">
         <svg className="absolute inset-0 w-full h-full pointer-events-none z-0 overflow-visible">
           {renderPath(aiChoice, "#3b82f6", true)}
           {renderPath(userSelection, "#f59e0b")}
         </svg>
 
-        <div className="grid grid-cols-5 gap-x-4 gap-y-2 relative z-10 w-full table-fixed">
-          {[1, 2, 3, 4, 5].map(pId => (
-            <div key={`h-${pId}`} className="text-center pb-2 border-b border-slate-800/50 mx-4">
-               <span className="text-[10px] font-bold text-slate-600 uppercase tracking-[0.2em]">
-                 {data[pId]?.[0]?.part_name || `Part ${pId}`}
-               </span>
-            </div>
-          ))}
+        {/* One row per part: label flush left (vertically centered), five tiles in a row = same 5×5 tile set as column-major, rows transposed for labeling */}
+        <div className="relative z-10 flex w-full flex-col gap-y-5">
+          {[1, 2, 3, 4, 5].map((pId) => (
+            <div key={`part-row-${pId}`} className="flex flex-row items-center gap-x-4">
+              <div className="flex w-[7.5rem] shrink-0 items-center justify-end self-center sm:w-36">
+                <span className="text-right text-[10px] font-bold uppercase tracking-[0.2em] text-slate-600 leading-snug">
+                  {data[pId]?.[0]?.part_name || `Part ${pId}`}
+                </span>
+              </div>
+              <div className="grid min-w-0 flex-1 grid-cols-5 gap-x-2">
+                {[0, 1, 2, 3, 4].map((slotIndex) => {
+                  const s = data[pId]?.[slotIndex];
+                  if (!s) return <div key={`empty-${pId}-${slotIndex}`} />;
+                  const isAi = aiChoice[pId] === s.supplier_name;
+                  const isUser = userSelection[pId] === s.supplier_name;
+                  const refKey = `${pId}-${s.supplier_name}`;
+                  const isExpanded = expandedSuppliers.includes(refKey);
 
-          {[0, 1, 2, 3, 4].map(rowIndex => (
-            <React.Fragment key={`row-${rowIndex}`}>
-              {[1, 2, 3, 4, 5].map(pId => {
-                const s = data[pId]?.[rowIndex];
-                if (!s) return <div key={`empty-${pId}-${rowIndex}`} />;
-                const isAi = aiChoice[pId] === s.supplier_name;
-                const isUser = userSelection[pId] === s.supplier_name;
-                const refKey = `${pId}-${s.supplier_name}`;
-                const isExpanded = expandedSuppliers.includes(refKey);
-
-                return (
-                  <div key={refKey} ref={el => cardRefs.current[refKey] = el}
-                    className={`relative rounded-[1.2rem] border-2 transition-all duration-500 flex flex-col self-start overflow-hidden backdrop-blur-md
-                      ${isUser ? 'border-amber-500 bg-amber-500/[0.07] shadow-xl z-20 scale-[1.02]' : 'border-slate-800/60 bg-slate-900/30 hover:border-slate-700/80'}`}
-                  >
-                    <div onClick={() => { const n = {...userSelection, [pId]: s.supplier_name}; setUserSelection(n); runEvaluation(n); }} className="p-4 cursor-pointer grow">
-                      {isAi && <div className="absolute top-4 right-5 text-blue-500/40"><ShieldCheck size={18} /></div>}
-                      <div className={`text-sm font-black tracking-tight mb-2 truncate ${isUser ? 'text-amber-400' : 'text-slate-100'}`}>{s.supplier_name}</div>
-                      <div className="text-[13px] font-mono text-slate-500">{s.price.toLocaleString()} €</div>
-                    </div>
-                    <div onClick={(e) => { e.stopPropagation(); setExpandedSuppliers(prev => prev.includes(refKey) ? prev.filter(id => id !== refKey) : [...prev, refKey]); }} className="h-8 border-t border-white/3 flex items-center justify-center cursor-pointer hover:bg-white/5">
-                      <ChevronDown size={18} className={`text-slate-600 transition-all duration-500 ${isExpanded ? 'rotate-180 text-blue-400' : ''}`} />
-                    </div>
-                    <div className={`px-4 bg-black/20 transition-all duration-500 ease-in-out overflow-hidden ${isExpanded ? 'max-h-125 py-4 border-t border-white/3' : 'max-h-0'}`}>
-                      <div className="space-y-1">
-                        {visibleCardFields.includes('reliability') && (
-                          <DataRow label="Reliability" value={`${(s.reliability * 100).toFixed(0)}%`} />
-                        )}
-                        {visibleCardFields.includes('lead_time_days') && (
-                          <DataRow label="Lead Time" value={`${s.lead_time_days} Days`} />
-                        )}
-                        {visibleCardFields.includes('country_risk') && (
-                          <DataRow label="Country Risk" value={`${(s.country_risk * 100).toFixed(0)}%`} highlight={s.country_risk > 0.4} />
-                        )}
-                        {visibleCardFields.includes('co2_per_unit') && (
-                          <DataRow label="CO2 / Unit" value={`${s.co2_per_unit || '1.2'} kg`} />
-                        )}
-                        {visibleCardFields.includes('discount') && (
-                          <DataRow
-                            label="Discount"
-                            value={`${((s.discount_percent || 0) * 100).toFixed(0)}% (> ${s.discount_threshold || 5000})`}
-                          />
-                        )}
-                        {visibleCardFields.includes('norm_system') && (
-                          <DataRow label="Norm System" value={s.norm_system || 'ISO 9001'} expertOnly />
-                        )}
-                        {visibleCardFields.includes('tech_stack') && (
-                          <DataRow label="Tech Stack" value={s.tech_stack || 'Legacy'} expertOnly />
-                        )}
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setLocalizationSelection({
-                              supplier_name: s.supplier_name,
-                              lat: s.lat,
-                              lng: s.lng,
-                              city: s.city,
-                              country: s.country,
-                              part_id: pId
-                            });
-                          }}
-                          className="w-full mt-3 py-2 px-3 rounded-lg bg-blue-600/10 border border-blue-500/30 hover:bg-blue-600/20 text-blue-300 hover:text-white transition-all text-[10px] font-bold uppercase tracking-widest flex items-center justify-center gap-2"
-                        >
-                          <Navigation size={12} />
-                          Open Route
-                        </button>
+                  return (
+                    <div key={refKey} ref={(el) => { cardRefs.current[refKey] = el; }}
+                      className={`relative rounded-[1.2rem] border-2 transition-all duration-500 flex flex-col self-start overflow-hidden backdrop-blur-md
+                        ${isUser ? 'border-amber-500 bg-amber-500/[0.07] shadow-xl z-20 scale-[1.02]' : 'border-slate-800/60 bg-slate-900/30 hover:border-slate-700/80'}`}
+                    >
+                      <div onClick={() => { const n = { ...userSelection, [pId]: s.supplier_name }; setUserSelection(n); runEvaluation(n); }} className="grow cursor-pointer p-4">
+                        {isAi && <div className="absolute top-4 right-5 text-blue-500/40"><ShieldCheck size={18} /></div>}
+                        <div className={`mb-2 truncate text-sm font-black tracking-tight ${isUser ? 'text-amber-400' : 'text-slate-100'}`}>{s.supplier_name}</div>
+                        <div className="font-mono text-[13px] text-slate-500">{s.price.toLocaleString()} €</div>
+                      </div>
+                      <div onClick={(e) => { e.stopPropagation(); setExpandedSuppliers((prev) => (prev.includes(refKey) ? prev.filter((id) => id !== refKey) : [...prev, refKey])); }} className="flex h-8 cursor-pointer items-center justify-center border-t border-white/3 hover:bg-white/5">
+                        <ChevronDown size={18} className={`text-slate-600 transition-all duration-500 ${isExpanded ? 'rotate-180 text-blue-400' : ''}`} />
+                      </div>
+                      <div className={`overflow-hidden bg-black/20 px-4 transition-all duration-500 ease-in-out ${isExpanded ? 'max-h-125 border-t border-white/3 py-4' : 'max-h-0'}`}>
+                        <div className="space-y-1">
+                          {visibleCardFields.includes('reliability') && (
+                            <DataRow label="Reliability" value={`${(s.reliability * 100).toFixed(0)}%`} />
+                          )}
+                          {visibleCardFields.includes('lead_time_days') && (
+                            <DataRow label="Lead Time" value={`${s.lead_time_days} Days`} />
+                          )}
+                          {visibleCardFields.includes('country_risk') && (
+                            <DataRow label="Country Risk" value={`${(s.country_risk * 100).toFixed(0)}%`} />
+                          )}
+                          {visibleCardFields.includes('co2_per_unit') && (
+                            <DataRow label="CO2 / Unit" value={`${s.co2_per_unit || '1.2'} kg`} />
+                          )}
+                          {visibleCardFields.includes('discount') && (
+                            <DataRow
+                              label="Discount"
+                              value={`${((s.discount_percent || 0) * 100).toFixed(0)}% (> ${s.discount_threshold || 5000})`}
+                            />
+                          )}
+                          {visibleCardFields.includes('norm_system') && (
+                            <DataRow label="Norm System" value={s.norm_system || 'ISO 9001'} expertOnly />
+                          )}
+                          {visibleCardFields.includes('tech_stack') && (
+                            <DataRow label="Tech Stack" value={s.tech_stack || 'Legacy'} expertOnly />
+                          )}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLocalizationSelection({
+                                supplier_name: s.supplier_name,
+                                lat: s.lat,
+                                lng: s.lng,
+                                city: s.city,
+                                country: s.country,
+                                part_id: pId
+                              });
+                            }}
+                            className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-blue-500/30 bg-blue-600/10 px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-blue-300 transition-all hover:bg-blue-600/20 hover:text-white"
+                          >
+                            <Navigation size={12} />
+                            Open Route
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-            </React.Fragment>
+                  );
+                })}
+              </div>
+            </div>
           ))}
         </div>
       </div>
@@ -643,8 +717,16 @@ const App = () => {
               renderDashboardView()
             )
           )}
-          {activeTab === 'analytics' && (<ModelInsightsView availablePartIds={Object.keys(data).map(Number).sort((a, b) => a - b)} />)}
-          {activeTab === 'logic' && <DecisionLogicView judgeCandidates={data} />}
+          {activeTab === 'analytics' && (
+            <ModelInsightsView availablePartIds={dashboardPartIds} scoutPartLabels={scoutPartLabelsById} />
+          )}
+          {activeTab === 'logic' && (
+            <DecisionLogicView
+              judgeCandidates={data}
+              userSelection={userSelection}
+              aiChoice={aiChoice}
+            />
+          )}
           
           {activeTab === 'settings' && settings && (
             <SettingsView

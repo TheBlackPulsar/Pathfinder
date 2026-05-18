@@ -110,6 +110,13 @@ class SupplyChainAI:
         )
 
     def _get_background_data(self, model_type="scout", part_id=1):  # noqa: ARG002
+        if model_type == "judge":
+            return explainability.get_judge_background_data(
+                self.data_path,
+                self._prepare_scout_features,
+                lambda df: self._calculate_judge_features(df, None),
+                self.judge_features,
+            )
         return explainability.get_background_data(self.data_path, self._prepare_scout_features)
 
     def get_feature_effect_data(self, x_background, feature_name, model_type, part_id):
