@@ -4,7 +4,7 @@ from app.api.endpoints import router as api_router
 
 app = FastAPI(title="Pathfinder")
 
-# CORS wichtig für das React Frontend später
+# Dev-Setup: Frontend läuft auf anderem Port
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

@@ -73,8 +73,8 @@ def optimize_route():
 @router.post("/evaluate")
 def evaluate_route(suppliers: list = Body(...)):
     try:
+        # Leere Auswahl -> neutrale Metriken, damit UI nicht crasht
         if not suppliers or len(suppliers) == 0:
-            # API contract: return neutral metrics for empty selections so the UI can render a valid baseline state.
             return {
                 "calculator": {"total_cost": 0, "total_co2": 0, "max_lead_time": 0},
                 "judge": {"risk_score": 0, "status": "Unknown"}
@@ -150,7 +150,7 @@ def get_stable_top_5(p_id, df, ai_model, quantity=None):
     if part_df.empty: 
         return []
 
-    # Compliance is a hard gate: non-compliant suppliers are excluded before any score/cost ranking.
+    # Compliance ist Hard-Gate vor Ranking rausfiltern
     part_df = part_df[part_df.apply(ai_model.is_compliant, axis=1)]
     
     if part_df.empty:
@@ -205,7 +205,7 @@ def get_settings():
         
         data = yaml.safe_load(raw_content)
         
-        # Return parsed + raw YAML to preserve formatting/comments in the editor round-trip.
+        # raw + parsed Editor soll Formatierung/Kommentare behalten
         return {"data": data, "raw": raw_content}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Fehler beim Laden der Settings: {str(e)}")
@@ -266,7 +266,7 @@ def confusion_route(model_type: str = "scout", part_id: int = 1):
     metrics = joblib.load(metrics_path)
 
     if model_type == "scout":
-        # Backward compatibility: fall back to part 1 when per-part scout metrics are missing.
+        # Fallback Part 1 für alte metrics.pkl ohne per-part Scout-Matrizen
         matrix = metrics["scout"].get(int(part_id), metrics["scout"].get(1))
     else:
         matrix = metrics["judge"]
@@ -339,7 +339,7 @@ def get_gpi_data():
     
     try:
         df = pd.read_csv(csv_file, usecols=['Country', 'Overall Scores', 'iso3c'])
-        # External datasets use different country labels; normalize names to keep joins stable in the map UI.
+        # GPI vs. GeoJSON: Ländernamen matchen nicht 1:1
         name_mapping = {
             "United States of America": "United States",
             "Czech Republic": "Czechia",

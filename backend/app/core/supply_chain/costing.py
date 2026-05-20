@@ -1,5 +1,3 @@
-"""Order qty from settings; row-level price × qty with optional volume discount."""
-
 from __future__ import annotations
 
 import os

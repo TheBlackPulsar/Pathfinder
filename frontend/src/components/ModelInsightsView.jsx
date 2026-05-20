@@ -1,4 +1,3 @@
-// Feature importance + confusion matrix + optional ALE/categorical drill-down (cached queries).
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis,
@@ -10,7 +9,6 @@ import {
 
 import { API_V1_BASE } from '../lib/apiConfig';
 
-/** Human-readable axis titles; matches backend SCOUT_FEATURES / JUDGE_FEATURES. */
 const FEATURE_AXIS_META = {
   price: { short: 'Price', unit: '€' },
   reliability: { short: 'Reliability', unit: 'score' },
@@ -79,7 +77,6 @@ function AleTooltip({ active, payload }) {
   );
 }
 
-/** Matches dashboard column headers: `part_name` from first supplier row, else `Part {id}`. */
 function scoutMaterialLabel(partId, scoutPartLabels) {
   const name = scoutPartLabels?.[partId];
   if (name != null && String(name).trim() !== '') return String(name).trim();
@@ -97,12 +94,12 @@ const ModelInsightsView = ({ availablePartIds = [], scoutPartLabels = {} }) => {
 
   useEffect(() => {
     if (availablePartIds.length > 0 && !availablePartIds.includes(selectedPart)) {
-      setSelectedPart(availablePartIds[0]); // e.g. scout models list shrinks after retrain
+      setSelectedPart(availablePartIds[0]); // nach Retrain kann die Part-Liste schrumpfen
     }
   }, [availablePartIds, selectedPart]);
 
   const partQueryParam = modelType === 'scout' ? `&part_id=${selectedPart}` : '';
-  /** Judge responses do not depend on scout part_id; stable key avoids redundant precache/cache rows. */
+  // Judge hängt nicht an part_id — fester Cache-Key spart doppelte Prefetch-Rows
   const cachePartKey = modelType === 'judge' ? 'judge' : selectedPart;
 
   const importanceQuery = useQuery({
@@ -354,7 +351,7 @@ const ModelInsightsView = ({ availablePartIds = [], scoutPartLabels = {} }) => {
                       row.map((value, j) => {
                         const isCorrect = i === j;
                         const maxVal = Math.max(...cmData.matrix.flat());
-                        const intensity = 0.1 + (value / maxVal) * 0.7; // floor so small counts stay visible
+                        const intensity = 0.1 + (value / maxVal) * 0.7; // Mindest-Opacity, sonst verschwinden kleine Counts
                         return (
                           <div key={`${i}-${j}`} className={`aspect-square rounded-3xl border flex flex-col items-center justify-center transition-all duration-700 relative overflow-hidden ${isCorrect ? 'border-emerald-500/20' : value > 0 ? 'border-red-500/20' : 'border-white/5 bg-slate-950/50'}`}>
                             <div className={`absolute inset-0 transition-all duration-1000 ${isCorrect ? 'bg-emerald-500' : 'bg-red-500'}`} style={{ opacity: value > 0 ? intensity : 0 }} />

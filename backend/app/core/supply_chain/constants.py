@@ -1,5 +1,3 @@
-"""Model input column names for scouts (per-part) and judge (bundle)."""
-
 SCOUT_FEATURES = [
     "price",
     "reliability",

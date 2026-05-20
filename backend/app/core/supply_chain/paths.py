@@ -1,5 +1,3 @@
-"""Filesystem roots for models, settings YAML, and supply_chain_data.csv."""
-
 from __future__ import annotations
 
 from pathlib import Path

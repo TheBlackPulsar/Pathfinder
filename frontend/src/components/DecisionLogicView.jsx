@@ -1,6 +1,4 @@
-// Scout-focused explanations: parallel cached POSTs (SHAP, explainlocal, anchors) keyed per supplier row.
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { 
   Binary, Zap, RefreshCcw, ChevronRight, ChevronDown, Target, Network, ShieldCheck
 } from 'lucide-react';
@@ -73,9 +71,8 @@ const nodeTypes = {
   outcome: OutcomeNode,
 };
 
-/** Parse sklearn export_text condition lines, e.g. `reliability <= 0.40` / `discount_percent >  0.09`. */
-function parseConditionLabel(text) {
-  const t = text.trim().replace(/\s+/g, ' ');
+// sklearn export_text liefert Strings wie "reliability <= 0.40" — brauchen wir fürs Path-Highlighting
+function parseConditionLabel(text) {  const t = text.trim().replace(/\s+/g, ' ');
   const le = t.match(/^([\w_]+)\s*<=\s*([\d.eE+-]+)/);
   if (le) return { feature: le[1], op: '<=', threshold: Number(le[2]) };
   const gt = t.match(/^([\w_]+)\s*>\s*([\d.eE+-]+)/);
@@ -102,9 +99,7 @@ function parseAnchorCondition(condition) {
   return { op: m[1], rest: m[2].trim() };
 }
 
-/** Readable anchor rule line: feature name and threshold/value bold; relational phrase normal weight. */
-function AnchorReadableSentence({ feature, condition }) {
-  const label = String(feature ?? '').replace(/_/g, ' ') || 'feature';
+function AnchorReadableSentence({ feature, condition }) {  const label = String(feature ?? '').replace(/_/g, ' ') || 'feature';
   const parsed = parseAnchorCondition(condition);
 
   if (!parsed) {
@@ -141,9 +136,8 @@ function AnchorReadableSentence({ feature, condition }) {
   );
 }
 
-/** Match UI node to surrogate path: same feature+threshold as split, and <= vs > matches branch taken. */
-function conditionOnActivePath(nodeText, splits) {
-  if (!splits?.length) return null;
+// active_path_splits vom Backend muss exakt zu export_text-Zeilen passen, sonst leuchtet der falsche Ast
+function conditionOnActivePath(nodeText, splits) {  if (!splits?.length) return null;
   const parsed = parseConditionLabel(nodeText);
   if (!parsed) return false;
   return splits.some(
@@ -162,14 +156,10 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
   const queryClient = useQueryClient();
   const [selectedKey, setSelectedKey] = useState(null);
   const initialScoutAppliedRef = useRef(false);
-  /** Bumped when the user picks a list candidate; stale random-scout fetches must not apply. */
-  const randomScoutRequestGenRef = useRef(0);
-  const diagnosticScrollRef = useRef(null);
+  const randomScoutRequestGenRef = useRef(0);  const diagnosticScrollRef = useRef(null);
   const [diagnosticScrollFade, setDiagnosticScrollFade] = useState({ top: false, bottom: false });
   const [sample, setSample] = useState(null);
-  /** Single explanation panel: SHAP, Anchors, or Decision Tree (tabs). */
   const [explainView, setExplainView] = useState('shap');
-
   const explainTabs = useMemo(
     () => [
       { id: 'shap', label: 'SHAP waterfall', shortLabel: 'SHAP', Icon: Binary, accent: 'emerald' },
@@ -180,9 +170,8 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
   );
   const [explainTarget, setExplainTarget] = useState(null);
 
-  /** Group suppliers by part (dashboard grid); cap total rows at 25 for parity with prior behavior. */
-  const candidatesByPart = useMemo(() => {
-    if (!judgeCandidates) return [];
+  // Cap bei 25 wie im Dashboard sonst explodiert der Explain-Prefetch
+  const candidatesByPart = useMemo(() => {    if (!judgeCandidates) return [];
     const partIds = Object.keys(judgeCandidates)
       .map(Number)
       .sort((a, b) => a - b);
@@ -232,9 +221,8 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
   }, [updateDiagnosticScrollFade]);
 
   const FEATURE_WHITELIST = [
-    // input-feature grid only (omit coords etc.)
-    'part_name',
-    'part_id', 
+    // Koordinaten etc. absichtlich weg nur Modell-Inputs im Grid
+    'part_name',    'part_id', 
     'price', 
     'reliability', 
     'lead_time_days', 
@@ -274,6 +262,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
         queryFn: fetchSampleScout,
         staleTime: 2 * 60 * 1000,
       });
+      // Race: User klickt schnell einen Kandidaten während Random Scout noch lädt
       if (requestGen !== randomScoutRequestGenRef.current) return;
       setSample(data);
       fetchLogic({ part_id: 1, ...data }, 'scout', 1);
@@ -365,8 +354,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
 
         const isConditionMet = activePathSplits?.length
           ? conditionOnActivePath(node.text, activePathSplits)
-          : activePathRules.some((rule) => {
-              const featureName = rule.split(' ')[0];
+          : activePathRules.some((rule) => {              const featureName = rule.split(' ')[0];
               const normalizedNodeText = node.text.replace('<=', '≤');
               return (
                 normalizedNodeText.includes(featureName) &&
@@ -593,9 +581,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
               </div>
 
 
-              {/* Tabs sit inside the card; tab strip is flush with the box top (no gap above selectors) */}
-              <div className="relative flex flex-col overflow-hidden rounded-[3rem] border border-white/10 bg-slate-900/40 shadow-2xl backdrop-blur-xl">
-                <div
+              <div className="relative flex flex-col overflow-hidden rounded-[3rem] border border-white/10 bg-slate-900/40 shadow-2xl backdrop-blur-xl">                <div
                   role="tablist"
                   aria-label="Explanation visualization"
                   className="relative z-40 flex flex-wrap items-start justify-between gap-x-3 gap-y-1 border-b border-white/6 bg-transparent pl-0 pr-3 pb-0 pt-0 sm:pr-5"

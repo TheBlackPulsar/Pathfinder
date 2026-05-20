@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 
-/** Defaults tuned for dashboard/analytics: avoid refetch noise; mutations invalidate explicitly. */
+// Dashboard-Daten sind für die Evaluation stabil genug — Refetch nur gezielt nach Mutationen
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

@@ -1,5 +1,3 @@
-"""Scout proba × compliance gate (non-compliant → 0)."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -29,6 +27,7 @@ def predict_scout(
         else:
             prob = 0.0
 
+        # Nicht-compliant -> Score 0, unabhängig vom RF-Output
         modifier = 0.0 if not is_compliant_fn(row) else 1.0
         final_scores.append(float(prob * modifier))
 

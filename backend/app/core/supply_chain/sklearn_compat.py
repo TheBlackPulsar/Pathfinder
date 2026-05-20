@@ -1,5 +1,3 @@
-"""predict_proba wrapper: RF/LGBM trained on named columns → rebuild DataFrame for ndarray callers."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -21,6 +19,7 @@ def predict_proba(model, X, *, fallback_columns: list[str] | None = None):
     names = getattr(model, "feature_names_in_", None)
     cols = list(names) if names is not None else fallback_columns
 
+    # RF wurde mit benannten Spalten trainiert — ndarray allein reicht sklearn nicht
     if cols is not None and arr.shape[1] == len(cols):
         frame = pd.DataFrame(arr, columns=cols)
         return model.predict_proba(frame)

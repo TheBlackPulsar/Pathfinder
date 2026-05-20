@@ -1,5 +1,3 @@
-"""Train RF scouts per part_id + synthetic-rows augment; LGBM judge on simulated expert labels."""
-
 from __future__ import annotations
 
 import multiprocessing
@@ -92,7 +90,7 @@ def _generate_expert_dataset(
             noisy_score = final_score + np.random.normal(0, 0.16)
 
             if abs(noisy_score - 0.5) < margin:
-                continue
+                continue  # Grenzfälle raus sonst instabile Judge-Labels
 
             target = 1 if final_score > 0.5 else 0
             expert_rows.append({**feats, "target": target})
@@ -111,7 +109,6 @@ def train_models(
     scout_models_container: dict,
     progress_callback=None,
 ) -> tuple[str, object, dict]:
-    """Fills scout_models_container and persists pickles under model_dir."""
 
     def _progress(percent, message):
         if progress_callback:

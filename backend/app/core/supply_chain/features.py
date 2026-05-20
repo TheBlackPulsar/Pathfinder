@@ -1,5 +1,3 @@
-"""tech_stack_score + compliance flag; bundle-level aggregates for the judge."""
-
 from __future__ import annotations
 
 from typing import Callable
@@ -35,7 +33,7 @@ def calculate_judge_features(
     avg_tech = float(df_tech["tech_stack_score"].mean())
 
     unique_stacks = df["tech_stack"].nunique()
-    tech_resilience = 1.0 if unique_stacks <= 2 else (0.7 if unique_stacks == 3 else 0.3)  # fewer stacks → higher score
+    tech_resilience = 1.0 if unique_stacks <= 2 else (0.7 if unique_stacks == 3 else 0.3)  # weniger Stacks = robuster
 
     total_mix_cost = 0.0
     total_units = 0

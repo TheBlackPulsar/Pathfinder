@@ -1,5 +1,3 @@
-"""joblib load for judge + scout_model_{part_id}.pkl (+ legacy cwd/models)."""
-
 from __future__ import annotations
 
 import os
@@ -27,7 +25,7 @@ class ModelRepository:
                     part_id = int(file_name.split("_")[-1].split(".")[0])
                     self.scout_models[part_id] = joblib.load(os.path.join(self.model_dir, file_name))
 
-        legacy_dir = "models"  # optional ./models when cwd is backend root
+        legacy_dir = "models"  # alte Pickles aus früheren Läufen unter ./models
         if os.path.isdir(legacy_dir):
             for file_name in os.listdir(legacy_dir):
                 if file_name.startswith("scout_model_") and file_name.endswith(".pkl"):

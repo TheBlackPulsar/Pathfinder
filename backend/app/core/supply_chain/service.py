@@ -1,5 +1,3 @@
-"""Thin API surface: wires paths, models, training, evaluation, explainability."""
-
 from __future__ import annotations
 
 import os

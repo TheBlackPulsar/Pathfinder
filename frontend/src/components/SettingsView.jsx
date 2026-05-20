@@ -1,4 +1,3 @@
-// YAML/compliance editor, data generation/upload, train — delegates mutations to App callbacks.
 import React from 'react';
 import { 
   Binary, Package, RefreshCcw, Loader2, Zap, Save, Check, Cpu, 
@@ -230,7 +229,7 @@ const SettingsView = ({
               <button
                 onClick={() => {
                   if (isLastStep || totalSteps === 0) {
-                    // Quantity edits should persist immediately without forcing model retraining.
+                    // Mengen-Änderung braucht kein Retraining — nur Settings persistieren
                     handleSave({ requiresRetraining: false });
                   } else {
                     setWizardStep(prev => prev + 1);
@@ -264,9 +263,9 @@ const SettingsView = ({
                   </div>
                 </div>
 
+                {/* Fallback wenn YAML-Edit kaputt geht */}
                 <button
                   onClick={async () => {
-                    // Provide a one-click recovery path when manual YAML edits become inconsistent.
                     await handleReset();
                   }}
                   className="p-3 rounded-xl bg-slate-800 text-slate-400 hover:text-white border border-white/5 hover:bg-slate-700 transition-all flex items-center gap-2"
@@ -286,8 +285,8 @@ const SettingsView = ({
               </div>
               
               <div className="flex gap-4 mt-6">
+                {/* Compliance-Regeln ändern Modell-Semantik → Retrain nötig */}
                 <button
-                  // Compliance changes alter model semantics, so expert save path triggers retraining upstream.
                   onClick={() => handleSave({ requiresRetraining: true })}
                   disabled={!isValidYaml || isSaving}
                   className={`flex-1 flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-black transition-all duration-300 ${!isValidYaml ? 'opacity-50 cursor-not-allowed bg-slate-800' : 'bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 active:scale-95'}`}

@@ -1,4 +1,3 @@
-// Supplier ↔ RPTU map; GPI + world GeoJSON cached; route corridor picks countries via turf buffer.
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { MapContainer, TileLayer, Marker, Popup, useMap, GeoJSON } from 'react-leaflet';
@@ -68,7 +67,7 @@ const RoutingMachine = ({ selectedCoords, onRouteFound, onRouteGeometry }) => {
     });
 
     const container = control.getContainer();
-    if (container) container.style.display = 'none';
+    if (container) container.style.display = 'none';  // OSRM-UI brauchen wir nicht
 
     return () => {
       if (routingControlRef.current) {
@@ -140,8 +139,8 @@ const LocalizationView = ({ selectedSupplier, onClose }) => {
   const updateActiveRouteCountries = useCallback((coords, startCoords, endCoords) => {
     if (!worldData) return;
 
-    const initialCountries = new Set(); // anchor countries even if route polyline is coarse
-    
+    const initialCountries = new Set(); // Start/Endpunkt immer mitnehmen, auch bei grober Route
+
     worldData.features.forEach(feature => {
       const ptStart = turf.point([startCoords[1], startCoords[0]]);
       const ptEnd = turf.point([endCoords[1], endCoords[0]]);
@@ -153,10 +152,10 @@ const LocalizationView = ({ selectedSupplier, onClose }) => {
     });
 
     const allCoords = coords.map(c => [c.lng, c.lat]);
-    const step = Math.max(1, Math.floor(allCoords.length / 200)); // sample polyline for turf perf
+    const step = Math.max(1, Math.floor(allCoords.length / 200)); // turf-Perf: nicht jeden Punkt prüfen
     const simplifiedCoords = allCoords.filter((_, index) => index % step === 0);
     const routeLine = turf.lineString(simplifiedCoords);
-    const bufferedRoute = turf.buffer(routeLine, 5, { units: 'kilometers' }); // widen corridor for border hits
+    const bufferedRoute = turf.buffer(routeLine, 5, { units: 'kilometers' }); // Korridor für Grenzüberquerungen
 
     worldData.features.forEach(feature => {
       if (turf.booleanIntersects(bufferedRoute, feature)) {

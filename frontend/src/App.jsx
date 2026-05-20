@@ -1,4 +1,3 @@
-// Pathfinder shell: dashboard grid + POST evaluate (uncached); React Query holds dashboard (~5m) and settings until invalidated.
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { 
@@ -51,7 +50,7 @@ const App = () => {
   const [generationProgress, setGenerationProgress] = useState(0);
   const [complianceYaml, setComplianceYaml] = useState('{}'); 
   const [isValidYaml, setIsValidYaml] = useState(true);
-  /** Always hold latest editor/server YAML so save reads the same bytes the user sees (state can lag one tick). */
+  // Ref statt nur State — beim Save kann React einen Tick hinterherhinken
   const complianceYamlRef = useRef(complianceYaml);
   const [config, setConfig] = useState(null);
   const [settings, setSettings] = useState(null);
@@ -69,7 +68,7 @@ const App = () => {
     'tech_stack'
   ]);
   const cardRefs = useRef({});
-  /** Paths SVG shares this box with the grid; rects must be relative to this root (not offsetParent). */
+  // SVG-Pfade brauchen Koordinaten relativ zu diesem Container, nicht zum offsetParent
   const dashboardPathsRootRef = useRef(null);
   const progressPollingRef = useRef({ training: null, generation: null });
   const userBackendBusyRef = useRef(false);
@@ -141,7 +140,6 @@ const App = () => {
     () => Object.keys(data).map(Number).sort((a, b) => a - b),
     [data],
   );
-  /** Same material labels as dashboard column headers (`part_name` fallback). */
   const scoutPartLabelsById = useMemo(() => {
     const m = {};
     for (const pId of Object.keys(data).map(Number)) {
@@ -287,7 +285,7 @@ const App = () => {
       const currentChain = Object.keys(data).map(pId => {
         const selectedName = selection[pId];
         return data[pId]?.find(s => s.supplier_name === selectedName);
-      }).filter(Boolean); // tolerate incomplete grid during dashboard refetch
+      }).filter(Boolean); // Dashboard-Refetch kann kurz Lücken haben
 
       const res = await fetch(`${API_BASE}/evaluate`, {
         method: 'POST',
@@ -325,7 +323,8 @@ const App = () => {
       } catch (e) {
         throw new Error(`YAML is not valid: ${e.message ?? e}`);
       }
-      currentConfig.inventory_settings.part_specific_quantities = settings.inventory_settings.part_specific_quantities; // wizard wins over raw YAML
+      // Wizard-Mengen haben Vorrang vor manuellem YAML-Edit
+      currentConfig.inventory_settings.part_specific_quantities = settings.inventory_settings.part_specific_quantities;
       const updatedYaml = jsyaml.dump(currentConfig);
       
       const res = await fetch(`${API_BASE}/settings`, {
@@ -372,7 +371,8 @@ const App = () => {
   };
 
   useEffect(() => {
-    const timer = setTimeout(updateCoords, 450); // paths need layout after transition
+    // Sidebar/Card-Animation braucht ~450ms bevor getBoundingClientRect stimmt
+    const timer = setTimeout(updateCoords, 450);
     window.addEventListener('resize', updateCoords);
     return () => {
       clearTimeout(timer);
@@ -388,7 +388,8 @@ const App = () => {
   }, []);
 
   useEffect(() => {
-    if (activeTab === 'localization') setActiveTab('dashboard'); // tab removed; normalize stale state
+    // Localization ist kein eigener Tab mehr — altes activeTab aufräumen
+    if (activeTab === 'localization') setActiveTab('dashboard');
   }, [activeTab]);
 
   const renderPath = (selection, color, isDashed = false) => {
@@ -568,7 +569,6 @@ const App = () => {
           {renderPath(userSelection, "#f59e0b")}
         </svg>
 
-        {/* One row per part: label flush left (vertically centered), five tiles in a row = same 5×5 tile set as column-major, rows transposed for labeling */}
         <div className="relative z-10 flex w-full flex-col gap-y-5">
           {[1, 2, 3, 4, 5].map((pId) => (
             <div key={`part-row-${pId}`} className="flex flex-row items-center gap-x-4">

@@ -1,5 +1,3 @@
-"""Judge risk + calculator KPIs for a supplier chain; greedy coordinate-wise optimizer."""
-
 from __future__ import annotations
 
 from typing import Callable
@@ -43,7 +41,7 @@ def evaluate_bundle(
 
     feats = calculate_judge_features_fn(df, order_quantity)
 
-    feats["total_cost_norm"] = 0.5  # blended with direct_impact; kept for stable judge UX
+    feats["total_cost_norm"] = 0.5  # Placeholder — wird gleich mit direct_impact gemischt
 
     if judge_model:
         feat_df = pd.DataFrame([feats])[judge_features]

@@ -57,14 +57,10 @@ async function prefetchQuerySafe(queryClient, options, signal) {
       meta: PREFETCH_META,
     });
   } catch {
-    // best-effort precache
   }
 }
 
-/**
- * Background precache: scout-only — ALE/categorical (analysis_data) per part, then SHAP +
- * explainlocal + anchors for dashboard candidates. Judge explain endpoints are not prefetched.
- */
+// Hintergrund-Prefetch: erst Insights, dann Explain — nur Scout, Judge wäre zu teuer
 export async function runSupplyChainIdlePrecache({
   queryClient,
   partIds,
@@ -74,7 +70,6 @@ export async function runSupplyChainIdlePrecache({
 }) {
   const wrap = (opts) => ({ ...opts, getExtraBusy });
 
-  // —— Phase 1: ALE + categorical (analysis_data) for every scout part ——
   for (const partId of partIds) {
     await prefetchQuerySafe(
       queryClient,
@@ -103,7 +98,6 @@ export async function runSupplyChainIdlePrecache({
     }
   }
 
-  // —— Phase 2: SHAP + decision trees (explainlocal) — scout only ——
   const models = ['scout'];
   for (const cand of flatCandidates) {
     if (signal.aborted) return;
@@ -143,7 +137,7 @@ export async function runSupplyChainIdlePrecache({
     }
   }
 
-  // —— Phase 3: anchors (scout only; dashboard candidates — not random scout sample) ——
+  // Anchors zuletzt — langsamster Endpoint, nur Dashboard-Kandidaten (kein Random Scout)
   for (const cand of flatCandidates) {
     if (signal.aborted) return;
     const partId = cand.part_id || 1;

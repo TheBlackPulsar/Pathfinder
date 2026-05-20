@@ -1,5 +1,3 @@
-"""Synthetic supply-chain CSV: GPI-derived risk, sampled cities, shuffled output."""
-
 import os
 import random
 
@@ -38,7 +36,7 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000, progress_callback=No
     gpi_df['Country_Match'] = gpi_df['Country'].str.strip().str.lower()
     gpi_clean = gpi_df.groupby('Country_Match')['Overall Scores'].mean().reset_index()
 
-    gpi_clean.loc[gpi_clean['Overall Scores'] <= 0.1, 'Overall Scores'] = 5.0  # near-zero GPI rows → treat as risky
+    gpi_clean.loc[gpi_clean['Overall Scores'] <= 0.1, 'Overall Scores'] = 5.0  # GPI ~0 wäre sonst unrealistisch niedrig
     gpi_clean['country_risk'] = np.clip(np.round((gpi_clean['Overall Scores'] - 1) / 4, 4), 0, 1)
 
     _progress(28, "Sampling supplier geolocations")
@@ -67,7 +65,7 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000, progress_callback=No
         country_match_val = current_geo['Country_Match']
 
         risk_row = gpi_clean[gpi_clean['Country_Match'] == country_match_val]
-        c_risk = risk_row['country_risk'].values[0] if not risk_row.empty else 0.275  # no GPI match → mid risk
+        c_risk = risk_row['country_risk'].values[0] if not risk_row.empty else 0.275  # kein GPI-Match → Mittelwert
 
         discount_percent = np.clip(0.05 + (c_risk * 0.1) - (reliability - 0.65) * 0.1 + np.random.uniform(-0.02, 0.05), 0.02, 0.15)
         discount_threshold = random.choice([500, 1000, 1500, 2500, 5000])

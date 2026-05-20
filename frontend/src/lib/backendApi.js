@@ -12,7 +12,7 @@ const SCOUT_EXPLAIN_KEYS = [
   'discount_percent',
 ];
 
-/** Stable key for caching POST explain bundles for the same supplier row. */
+// POST-Explain hat keinen natürlichen Cache-Key — Supplier-Features reichen als Fingerprint
 export function explainBundleCacheKey(modelType, partId, body) {
   if (!body || typeof body !== 'object') return `${modelType}:${partId}:empty`;
   const segments = SCOUT_EXPLAIN_KEYS.filter((k) => body[k] !== undefined && body[k] !== null).map(
@@ -102,7 +102,7 @@ export function fetchExplainAnchors(body, modelType, partId) {
   return postExplain('/explain_anchors', body, modelType, partId);
 }
 
-/** Call after train / generate / upload / settings changes that affect models or CSV-backed views. */
+// Nach Train/Upload sonst veraltete SHAP- und Dashboard-Queries im Cache
 export function invalidateSupplyChainCaches(qc) {
   qc.invalidateQueries({ queryKey: ['dashboard'] });
   qc.invalidateQueries({ queryKey: ['feature_importance'] });

@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Dein restlicher CSS Code (wie der Fix für SVG) bleibt darunter */
+/* ReactFlow/Leaflet-SVGs sollen Klicks nicht abfangen */
 svg {
   pointer-events: none;
 }
@@ -9,16 +9,15 @@ body {
   @apply bg-slate-950 text-slate-50;
 }
 
-/* Versteckt die Pfeile bei Chrome, Safari, Edge, Opera */
+// Versteckt Pfeile bei Chrome
 input::-webkit-outer-spin-button,
 input::-webkit-inner-spin-button {
-  -webkit-appearance: none; /* Vendor-Präfix */
-  appearance: none;         /* Standard-Eigenschaft (behebt die Warnung) */
+  -webkit-appearance: none;
+  appearance: none;
   margin: 0;
 }
 
-/* Versteckt die Pfeile bei Firefox */
 input[type='number'] {
-  -moz-appearance: textfield; /* Vendor-Präfix für Firefox */
-  appearance: textfield;      /* Standard-Eigenschaft */
+  -moz-appearance: textfield;
+  appearance: textfield;
 }

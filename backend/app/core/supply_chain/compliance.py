@@ -1,5 +1,3 @@
-"""Part-scoped compliance from settings.yaml (global + optional part_specific merge)."""
-
 from __future__ import annotations
 
 import os
@@ -24,7 +22,7 @@ def get_effective_rules(part_id: int, settings_path: str) -> dict:
         strict_override = global_rules.get("strict_override", False)
 
         if strict_override:
-            return global_rules
+            return global_rules  # Part-spezifische Regeln komplett ignorieren
 
         effective = global_rules.copy()
         effective.update(part_specific)

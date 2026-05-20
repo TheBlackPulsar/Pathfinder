@@ -1,5 +1,3 @@
-"""SHAP TreeExplainer, surrogate tree text path, AnchorTabular, Alibi ALE / categorical bins."""
-
 from __future__ import annotations
 
 import os
@@ -60,7 +58,6 @@ def get_judge_background_data(
     bundle_size: int = 15,
     random_state: int = 42,
 ) -> pd.DataFrame | None:
-    """Random supplier bundles → judge feature rows (same construction idea as judge training)."""
     if not os.path.exists(data_path):
         return None
     df_full = pd.read_csv(data_path)
@@ -218,7 +215,7 @@ def get_shap_values(
 
     explainer = shap.TreeExplainer(model)
 
-    shap_values = explainer.shap_values(x_numeric, check_additivity=False)  # RF floating drift trips strict check
+    shap_values = explainer.shap_values(x_numeric, check_additivity=False)  # Floating-Point-Drift triggert sonst Additivity-Check
 
     if isinstance(shap_values, list):
         actual_values = shap_values[1][0]
@@ -295,7 +292,7 @@ def get_local_sensitivity_tree(
             val = instance_values[0, feat_idx]
             direction = "≤" if val <= threshold else ">"
             active_path_rules.append(f"{feat_name} ({val:.2f}) {direction} {threshold:.2f}")
-            # Left branch = feature <= threshold (sklearn); UI must pair this with logic_tree lines exactly.
+            # sklearn: links = <= — muss zum Frontend logic_tree passen
             went_left = bool(val <= threshold)
             active_path_splits.append(
                 {
