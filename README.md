@@ -136,10 +136,6 @@ Hybrid two-stage architecture for supplier selection and chain evaluation:
 
 ## 📸 Screenshots
 
-<!-- Add screenshots of Dashboard, Decision Logic, Model Insights, and Localization here -->
-
 ---
 
 ## 📄 License
-
-See repository license file (if applicable).
