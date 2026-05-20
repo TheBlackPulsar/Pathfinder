@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, UploadFile, File, Body
 
 from app.core.supply_chain.data_generation import run_data_generation
+from app.core.supply_chain.bootstrap import ensure_runtime_artifacts
 from app.core.supply_chain import SupplyChainAI
 from app.core.supply_chain.paths import supply_chain_paths
 
@@ -14,6 +15,7 @@ from pydantic import BaseModel
 import traceback
 
 router = APIRouter()
+ensure_runtime_artifacts()
 ai = SupplyChainAI()
 _APP_PATHS = supply_chain_paths()
 DATA_FILE = _APP_PATHS["data_path"]
@@ -189,7 +191,7 @@ def _with_scout_score(part_df, p_id, ai_model):
 
 @router.post("/upload_csv")
 async def upload_csv(file: UploadFile = File(...)):
-    target_path = r"E:\Pathlight\backend\supply_chain_data.csv"
+    target_path = DATA_FILE
     try:
         with open(target_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
