@@ -161,6 +161,9 @@ function candidateRowKey(partId, supplierName) {
 const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} }) => {
   const queryClient = useQueryClient();
   const [selectedKey, setSelectedKey] = useState(null);
+  const initialScoutAppliedRef = useRef(false);
+  /** Bumped when the user picks a list candidate; stale random-scout fetches must not apply. */
+  const randomScoutRequestGenRef = useRef(0);
   const diagnosticScrollRef = useRef(null);
   const [diagnosticScrollFade, setDiagnosticScrollFade] = useState({ top: false, bottom: false });
   const [sample, setSample] = useState(null);
@@ -262,6 +265,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
   }, []);
 
   const handleRandomScout = async () => {
+    const requestGen = ++randomScoutRequestGenRef.current;
     setSelectedKey(null);
     queryClient.removeQueries({ queryKey: ['sampleData', 'scout'] });
     try {
@@ -270,6 +274,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
         queryFn: fetchSampleScout,
         staleTime: 2 * 60 * 1000,
       });
+      if (requestGen !== randomScoutRequestGenRef.current) return;
       setSample(data);
       fetchLogic({ part_id: 1, ...data }, 'scout', 1);
     } catch (err) {
@@ -278,24 +283,16 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
   };
 
   useEffect(() => {
-    (async () => {
-      try {
-        const data = await queryClient.fetchQuery({
-          queryKey: ['sampleData', 'scout'],
-          queryFn: fetchSampleScout,
-          staleTime: 2 * 60 * 1000,
-        });
-        setSample(data);
-        setExplainTarget({
-          body: { part_id: 1, ...data },
-          modelType: 'scout',
-          partId: 1,
-        });
-      } catch (err) {
-        console.error(err);
-      }
-    })();
-  }, [queryClient]);
+    if (initialScoutAppliedRef.current || explainTarget) return;
+    const rows = judgeCandidates?.[1];
+    const top = rows?.[0];
+    if (!top) return;
+
+    initialScoutAppliedRef.current = true;
+    const pid = top.part_id ?? 1;
+    setSelectedKey(candidateRowKey(pid, top.supplier_name));
+    fetchLogic(top, 'scout', pid);
+  }, [judgeCandidates, explainTarget, fetchLogic]);
 
   const explainBodyCacheKey = explainTarget
     ? explainBundleCacheKey(explainTarget.modelType, explainTarget.partId, explainTarget.body)
@@ -493,6 +490,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
                             key={rowKey}
                             type="button"
                             onClick={() => {
+                              randomScoutRequestGenRef.current += 1;
                               setSelectedKey(rowKey);
                               fetchLogic(c, 'scout', pid);
                             }}

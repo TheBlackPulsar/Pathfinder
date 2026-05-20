@@ -6,9 +6,9 @@ import App from './App.jsx'
 import { queryClient } from './lib/queryClient'
 
 createRoot(document.getElementById('root')).render(
-  <StrictMode>
+  // <StrictMode>
     <QueryClientProvider client={queryClient}>
       <App />
     </QueryClientProvider>
-  </StrictMode>,
+  // </StrictMode>,
 )
