@@ -131,6 +131,30 @@ def local_explanation_route(data: dict, model_type: str = "scout", part_id: int 
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
     
+@router.post("/guide/local")
+def guide_local_route(payload: dict = Body(...)):
+    try:
+        return ai.guide_local(payload)
+    except Exception as e:
+        print(f"ERROR in /guide/local: {str(e)}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/guide/global")
+def guide_global_route(scope: str = "part", part_id: int = 1):
+    try:
+        if scope not in ("part", "chain"):
+            raise HTTPException(status_code=400, detail="scope must be 'part' or 'chain'")
+        return ai.guide_global(scope, part_id)
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"ERROR in /guide/global: {str(e)}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.post("/explain_anchors")
 def anchor_explanation_route(data: dict, model_type: str = "scout", part_id: int = 1):
     try:

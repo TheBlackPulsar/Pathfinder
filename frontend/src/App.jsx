@@ -1,18 +1,23 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { 
-  RefreshCcw, ShieldCheck, ChevronDown, LayoutDashboard, 
-  Settings, Activity, Binary, Route, Navigation, SlidersHorizontal
+  RefreshCcw, ShieldCheck, ChevronDown, ChevronRight, LayoutDashboard, 
+  Settings, Activity, Binary, Route, Navigation, SlidersHorizontal,
+  Lightbulb, Compass
 } from 'lucide-react';
 import jsyaml from 'js-yaml';
 
 import ModelInsightsView from './components/ModelInsightsView';
 import DecisionLogicView from './components/DecisionLogicView';
+import ChoiceGuideView from './components/ChoiceGuideView';
+import SystemGuideView from './components/SystemGuideView';
 import SettingsView from './components/SettingsView';
 import LocalizationView from './components/LocalizationView';
+import ChainEditorDrawer from './components/ChainEditorDrawer';
+import { GuideState } from './components/guide/GuideChrome';
 import { API_V1_BASE } from './lib/apiConfig';
-import { fetchDashboard, fetchSettingsPayload, invalidateSupplyChainCaches } from './lib/backendApi';
-import { runSupplyChainIdlePrecache } from './lib/supplyChainIdlePrecache';
+import { buildGuideChain, fetchDashboard, fetchSettingsPayload, guideLocalCacheKey, invalidateSupplyChainCaches } from './lib/backendApi';
+import { prefetchGuideLocalForSelection, runSupplyChainIdlePrecache } from './lib/supplyChainIdlePrecache';
 
 const API_BASE = API_V1_BASE;
 
@@ -58,6 +63,8 @@ const App = () => {
   const [coords, setCoords] = useState({});
   const [localizationSelection, setLocalizationSelection] = useState(null);
   const [showCardFieldFilters, setShowCardFieldFilters] = useState(false);
+  const [chainEditorOpen, setChainEditorOpen] = useState(false);
+  const [drawerExpandedSuppliers, setDrawerExpandedSuppliers] = useState([]);
   const [visibleCardFields, setVisibleCardFields] = useState([
     'reliability',
     'lead_time_days',
@@ -148,6 +155,9 @@ const App = () => {
     return m;
   }, [data]);
   const dashboardCandidatesFlat = useMemo(() => Object.values(data).flat().slice(0, 25), [data]);
+  const guideTargetRef = useRef({ candidatesByPart: data, userSelection });
+  guideTargetRef.current = { candidatesByPart: data, userSelection };
+  const guideChainKey = guideLocalCacheKey(buildGuideChain(data, userSelection));
 
   useEffect(() => {
     if (!dashboardQuery.isSuccess || dashboardPartIds.length === 0) return;
@@ -158,6 +168,7 @@ const App = () => {
       flatCandidates: dashboardCandidatesFlat,
       signal: ac.signal,
       getExtraBusy: () => userBackendBusyRef.current,
+      getGuideTarget: () => guideTargetRef.current,
     }).catch(() => {});
     return () => ac.abort();
   }, [
@@ -167,6 +178,19 @@ const App = () => {
     dashboardPartIds,
     dashboardCandidatesFlat,
   ]);
+
+  useEffect(() => {
+    if (!guideChainKey) return undefined;
+    const ac = new AbortController();
+    prefetchGuideLocalForSelection({
+      queryClient,
+      candidatesByPart: guideTargetRef.current.candidatesByPart,
+      userSelection: guideTargetRef.current.userSelection,
+      signal: ac.signal,
+      getExtraBusy: () => userBackendBusyRef.current,
+    }).catch(() => {});
+    return () => ac.abort();
+  }, [queryClient, guideChainKey]);
 
   const stopProgressPolling = (kind) => {
     const timerId = progressPollingRef.current[kind];
@@ -196,6 +220,8 @@ const App = () => {
 
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} />, minLevel: 'user' },
+    { id: 'choice', label: 'Your choice', icon: <Lightbulb size={20} />, minLevel: 'user' },
+    { id: 'system', label: 'How it decides', icon: <Compass size={20} />, minLevel: 'user' },
     { id: 'analytics', label: 'Model Insights', icon: <Activity size={20} />, minLevel: 'expert' },
     { id: 'logic', label: 'Decision Logic', icon: <Binary size={20} />, minLevel: 'expert' },
     { id: 'settings', label: 'Settings', icon: <Settings size={20} />, minLevel: 'user' },
@@ -392,6 +418,21 @@ const App = () => {
     if (activeTab === 'localization') setActiveTab('dashboard');
   }, [activeTab]);
 
+  useEffect(() => {
+    if (activeTab !== 'choice' && activeTab !== 'logic') {
+      setChainEditorOpen(false);
+    }
+  }, [activeTab]);
+
+  const openChainEditor = () => setChainEditorOpen(true);
+  const closeChainEditor = () => setChainEditorOpen(false);
+
+  const handleDrawerSelectSupplier = (pId, supplierName) => {
+    const next = { ...userSelection, [pId]: supplierName };
+    setUserSelection(next);
+    runEvaluation(next);
+  };
+
   const renderPath = (selection, color, isDashed = false) => {
     const pIds = [1, 2, 3, 4, 5];
     let pathD = "";
@@ -558,10 +599,7 @@ const App = () => {
       </div>
 
       {isLoading ? (
-        <div className="mt-8 h-[70vh] flex flex-col items-center justify-center bg-slate-900/20 rounded-[3rem] border border-white/5 border-dashed">
-          <RefreshCcw className="animate-spin text-blue-500 mb-6" size={40} />
-          <p className="font-mono text-[10px] text-slate-500 tracking-[0.5em] uppercase">Loading Dashboard...</p>
-        </div>
+        <GuideState label="Loading the dashboard." />
       ) : (
       <div ref={dashboardPathsRootRef} className="relative mt-8">
         <svg className="absolute inset-0 w-full h-full pointer-events-none z-0 overflow-visible">
@@ -665,9 +703,9 @@ const App = () => {
             <ChevronDown size={20} className={`transform transition-transform duration-500 ${isSidebarExpanded ? 'rotate-90' : '-rotate-90'}`} />
           </button>
         </div>
-        <nav className="grow mt-8 px-3 space-y-2">
+        <nav className="grow mt-8 space-y-2 overflow-y-auto px-3">
           {visibleNavItems.map((item) => (
-            <div key={item.id} onClick={() => setActiveTab(item.id)}
+            <div key={item.id} onClick={() => setActiveTab(item.id)} title={item.label}
               className={`flex items-center p-4 rounded-2xl cursor-pointer transition-all group relative
                 ${activeTab === item.id ? 'bg-blue-600/15 text-blue-400 border border-blue-500/20 shadow-lg shadow-blue-900/10' : 'hover:bg-white/5 text-slate-500 hover:text-slate-200'}`}
             >
@@ -689,7 +727,15 @@ const App = () => {
                 type="checkbox" 
                 className="sr-only peer" 
                 checked={isExpertMode} 
-                onChange={() => setIsExpertMode(!isExpertMode)} 
+                onChange={() => {
+                  setIsExpertMode((prev) => {
+                    const next = !prev;
+                    if (!next && (activeTab === 'analytics' || activeTab === 'logic')) {
+                      setActiveTab('choice');
+                    }
+                    return next;
+                  });
+                }} 
                 />
                 <div className={`
                 ${isSidebarExpanded ? 'w-11 h-6' : 'w-8 h-4'} 
@@ -717,6 +763,15 @@ const App = () => {
               renderDashboardView()
             )
           )}
+          {activeTab === 'choice' && (
+            <ChoiceGuideView
+              candidatesByPart={data}
+              userSelection={userSelection}
+            />
+          )}
+          {activeTab === 'system' && (
+            <SystemGuideView partIds={dashboardPartIds} partLabels={scoutPartLabelsById} />
+          )}
           {activeTab === 'analytics' && (
             <ModelInsightsView availablePartIds={dashboardPartIds} scoutPartLabels={scoutPartLabelsById} />
           )}
@@ -725,6 +780,38 @@ const App = () => {
               judgeCandidates={data}
               userSelection={userSelection}
               aiChoice={aiChoice}
+            />
+          )}
+
+          {(activeTab === 'choice' || activeTab === 'logic') && !chainEditorOpen && (
+            <button
+              type="button"
+              onClick={openChainEditor}
+              className={`fixed top-1/2 z-[80] flex h-16 w-8 -translate-y-1/2 items-center justify-center rounded-r-xl border border-l-0 border-white/10 bg-slate-900/90 text-slate-300 shadow-lg transition-colors hover:text-white ${isSidebarExpanded ? 'left-64' : 'left-20'}`}
+              aria-label="Open supplier grid"
+            >
+              <ChevronRight size={18} aria-hidden />
+            </button>
+          )}
+
+          {(activeTab === 'choice' || activeTab === 'logic') && (
+            <ChainEditorDrawer
+              open={chainEditorOpen}
+              onClose={closeChainEditor}
+              data={data}
+              aiChoice={aiChoice}
+              userSelection={userSelection}
+              evaluation={evaluation}
+              aiEvaluation={aiEvaluation}
+              isEvaluating={isEvaluating}
+              expandedSuppliers={drawerExpandedSuppliers}
+              setExpandedSuppliers={setDrawerExpandedSuppliers}
+              visibleCardFields={visibleCardFields}
+              onSelectSupplier={handleDrawerSelectSupplier}
+              onResetToAi={() => {
+                setUserSelection(aiChoice);
+                runEvaluation(aiChoice);
+              }}
             />
           )}
           

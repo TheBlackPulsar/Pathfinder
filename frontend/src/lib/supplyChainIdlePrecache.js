@@ -1,10 +1,16 @@
 import {
+  GUIDE_GLOBAL_STALE_MS,
+  GUIDE_LOCAL_STALE_MS,
+  buildGuideChain,
   explainBundleCacheKey,
   fetchAnalysisData,
   fetchExplainAnchors,
   fetchExplainLocal,
   fetchExplainShap,
   fetchFeatureImportance,
+  fetchGuideGlobal,
+  fetchGuideLocal,
+  guideLocalCacheKey,
 } from './backendApi';
 
 const PREFETCH_META = { prefetch: true };
@@ -60,6 +66,64 @@ async function prefetchQuerySafe(queryClient, options, signal) {
   }
 }
 
+// Eine Warteschlange, damit Guide-Prefetch nicht parallel zu SHAP/Anchors läuft
+let precacheTail = Promise.resolve();
+
+function enqueuePrecache(task) {
+  const run = precacheTail.then(task, task);
+  precacheTail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function prefetchGuideResults(queryClient, { partIds, getGuideTarget, signal, getExtraBusy, includeGlobal = true }) {
+  const wrap = (opts) => ({ ...opts, getExtraBusy });
+
+  if (includeGlobal) {
+  for (const partId of partIds) {
+    await prefetchQuerySafe(
+      queryClient,
+      wrap({
+        queryKey: ['guide-global', 'part', partId],
+        queryFn: () => fetchGuideGlobal('part', partId),
+        staleTime: GUIDE_GLOBAL_STALE_MS,
+      }),
+      signal,
+    );
+    if (signal.aborted) return;
+  }
+
+  await prefetchQuerySafe(
+    queryClient,
+    wrap({
+      queryKey: ['guide-global', 'chain', 0],
+      queryFn: () => fetchGuideGlobal('chain', 0),
+      staleTime: GUIDE_GLOBAL_STALE_MS,
+    }),
+    signal,
+  );
+  if (signal.aborted) return;
+  }
+
+  const target = getGuideTarget?.();
+  const candidatesByPart = target?.candidatesByPart;
+  const chain = buildGuideChain(candidatesByPart, target?.userSelection);
+  const partCount = Object.keys(candidatesByPart || {}).length;
+  if (partCount === 0 || chain.length !== partCount) return;
+
+  await prefetchQuerySafe(
+    queryClient,
+    wrap({
+      queryKey: ['guide-local', guideLocalCacheKey(chain)],
+      queryFn: () => fetchGuideLocal(chain, candidatesByPart),
+      staleTime: GUIDE_LOCAL_STALE_MS,
+    }),
+    signal,
+  );
+}
+
 // Hintergrund-Prefetch: erst Insights, dann Explain — nur Scout, Judge wäre zu teuer
 export async function runSupplyChainIdlePrecache({
   queryClient,
@@ -67,6 +131,27 @@ export async function runSupplyChainIdlePrecache({
   flatCandidates,
   signal,
   getExtraBusy,
+  getGuideTarget,
+}) {
+  return enqueuePrecache(() =>
+    runSupplyChainIdlePrecacheBody({
+      queryClient,
+      partIds,
+      flatCandidates,
+      signal,
+      getExtraBusy,
+      getGuideTarget,
+    }),
+  );
+}
+
+async function runSupplyChainIdlePrecacheBody({
+  queryClient,
+  partIds,
+  flatCandidates,
+  signal,
+  getExtraBusy,
+  getGuideTarget,
 }) {
   const wrap = (opts) => ({ ...opts, getExtraBusy });
 
@@ -156,4 +241,25 @@ export async function runSupplyChainIdlePrecache({
       );
     }
   }
+
+  // Guide-Seiten zuletzt: dieselben Schlüssel wie Your choice und How it decides
+  await prefetchGuideResults(queryClient, { partIds, getGuideTarget, signal, getExtraBusy });
+}
+
+export function prefetchGuideLocalForSelection({
+  queryClient,
+  candidatesByPart,
+  userSelection,
+  signal,
+  getExtraBusy,
+}) {
+  return enqueuePrecache(() =>
+    prefetchGuideResults(queryClient, {
+      partIds: [],
+      getGuideTarget: () => ({ candidatesByPart, userSelection }),
+      signal,
+      getExtraBusy,
+      includeGlobal: false,
+    }),
+  );
 }

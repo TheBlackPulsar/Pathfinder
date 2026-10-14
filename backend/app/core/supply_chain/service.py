@@ -4,7 +4,7 @@ import os
 
 import pandas as pd
 
-from app.core.supply_chain import compliance, costing, explainability
+from app.core.supply_chain import compliance, costing, explainability, guide_explanations
 from app.core.supply_chain.constants import JUDGE_FEATURES, SCOUT_FEATURES
 from app.core.supply_chain import evaluation as evaluation_mod
 from app.core.supply_chain.features import calculate_judge_features, prepare_scout_features
@@ -155,6 +155,30 @@ class SupplyChainAI:
             self.judge_features,
             self._prepare_scout_features,
             self.predict_scout,
+        )
+
+    def guide_local(self, payload: dict):
+        return guide_explanations.explain_local(
+            payload,
+            self.evaluate,
+            self._prepare_scout_features,
+            self.repository.scout_models,
+            self.scout_features,
+            self.data_path,
+        )
+
+    def guide_global(self, scope: str = "part", part_id: int = 1):
+        return guide_explanations.explain_global(
+            scope,
+            part_id,
+            self._prepare_scout_features,
+            lambda df: self._calculate_judge_features(df, None),
+            self.repository.scout_models,
+            self.repository.judge_model,
+            self.scout_features,
+            self.judge_features,
+            self.data_path,
+            self._is_compliant_row,
         )
 
     def get_anchor_explanation(self, input_df: pd.DataFrame, model_type="scout", part_id=1):

@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 
 import { API_V1_BASE } from '../lib/apiConfig';
+import { GuideState } from './guide/GuideChrome';
 
 const FEATURE_AXIS_META = {
   price: { short: 'Price', unit: '€' },
@@ -304,8 +305,11 @@ const ModelInsightsView = ({ availablePartIds = [], scoutPartLabels = {} }) => {
         </div>
       </div>
 
+      {isLoading ? (
+        <GuideState label="Loading feature importance and the confusion matrix." />
+      ) : (
       <div className="relative">
-        <div className={`grid grid-cols-1 lg:grid-cols-2 gap-10 mt-8 transition-all duration-500 ${isLoading ? 'opacity-30 grayscale blur-[1px]' : 'opacity-100'}`}>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 mt-8">
           <div className="bg-slate-900/30 border border-white/5 p-5 rounded-[3rem] backdrop-blur-xl shadow-2xl flex flex-col h-[calc(100vh-220px)] relative overflow-hidden">
             <h3 className="text-xs font-bold text-slate-400 mb-10 flex items-center gap-3 uppercase tracking-widest">
               <BarChart3 size={16} className="text-blue-500" /> Feature Importance
@@ -399,9 +403,7 @@ const ModelInsightsView = ({ availablePartIds = [], scoutPartLabels = {} }) => {
 
               <div className="grow border border-white/5 rounded-3xl p-6 bg-slate-900/50 relative min-h-105">
                 {isDetailLoading ? (
-                  <div className="flex items-center justify-center h-full text-slate-500 font-mono text-sm uppercase tracking-widest">
-                    Loading Data...
-                  </div>
+                  <GuideState label="Loading the effect plot." />
                 ) : (detailChartData && isChartReady) ? (
                   <div className="h-full min-h-90 w-full">
                     <ResponsiveContainer width="100%" height="100%" minHeight={360}>
@@ -531,6 +533,7 @@ const ModelInsightsView = ({ availablePartIds = [], scoutPartLabels = {} }) => {
           )}
         </div>
       </div>
+      )}
     </div>
   );
 };

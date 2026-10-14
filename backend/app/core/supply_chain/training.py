@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import multiprocessing
 import os
+from typing import cast
 
 import joblib
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
+from sklearn.base import BaseEstimator
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import confusion_matrix
 from sklearn.model_selection import cross_val_score, train_test_split
@@ -197,7 +199,8 @@ def train_models(
         joblib.dump(model, model_filename)
         scout_models_container[int(p_id)] = model
 
-        cm = confusion_matrix(y_test_s, model.predict(x_test_s)).tolist()
+        scout_pred = cast(np.ndarray, model.predict(x_test_s))
+        cm = confusion_matrix(y_test_s, scout_pred).tolist()
         scout_matrices[int(p_id)] = cm
         _progress(8 + int(((idx + 1) / total_parts) * 58), f"Scout model trained for part {int(p_id)}")
 
@@ -237,7 +240,7 @@ def train_models(
     judge_model.fit(x_train_j, y_train_j)
     _progress(92, "Fitting judge model")
 
-    cv_scores = cross_val_score(judge_model, x_j, y_j, cv=5, scoring="accuracy")
+    cv_scores = cross_val_score(cast(BaseEstimator, judge_model), x_j, y_j, cv=5, scoring="accuracy")
     _progress(96, "Evaluating model cross-validation")
 
     print(f"\nScores der 5 Folds: {np.round(cv_scores, 3)}")
@@ -245,7 +248,8 @@ def train_models(
     print(f"\nStandardabweichung: {cv_scores.std():.3f}")
 
     joblib.dump(judge_model, judge_path)
-    judge_cm = confusion_matrix(y_test_j, judge_model.predict(x_test_j)).tolist()
+    judge_pred = cast(np.ndarray, judge_model.predict(x_test_j))
+    judge_cm = confusion_matrix(y_test_j, judge_pred).tolist()
 
     metrics_to_save = {"scout": scout_matrices, "judge": judge_cm}
     joblib.dump(metrics_to_save, os.path.join(model_dir, "metrics.pkl"))

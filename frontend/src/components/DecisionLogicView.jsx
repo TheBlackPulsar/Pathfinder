@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { 
-  Binary, Zap, RefreshCcw, ChevronRight, ChevronDown, Target, Network, ShieldCheck
+  Binary, Zap, ChevronRight, ChevronDown, Target, Network, ShieldCheck
 } from 'lucide-react';
 import { ReactFlow, Background, Handle, Position, ConnectionLineType } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -12,15 +12,7 @@ import {
   fetchSampleScout,
   explainBundleCacheKey,
 } from '../lib/backendApi';
-
-function PanelSpinner({ label }) {
-  return (
-    <div className="flex flex-col items-center justify-center gap-3 py-14 text-slate-500">
-      <RefreshCcw className="animate-spin text-blue-500" size={28} />
-      <span className="font-mono text-[10px] uppercase tracking-widest">{label}</span>
-    </div>
-  );
-}
+import { GuideState } from './guide/GuideChrome';
 
 const RootNode = ({ data }) => (
   <div style={{ width: '280px', minHeight: '90px' }} className="flex flex-col justify-center px-6 bg-blue-600/20 border-2 border-blue-500/50 rounded-2xl shadow-[0_0_20px_rgba(59,130,246,0.15)] backdrop-blur-md">
@@ -426,7 +418,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
     <div className="animate-in fade-in slide-in-from-bottom-8 duration-1000">
       
       <div className="sticky top-0 z-40 pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
-        <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto min-h-20">
+        <div className="flex justify-between items-center bg-slate-900/40 py-3 px-8 rounded-4xl border border-white/10 shadow-2xl ring-1 ring-white/5 max-w-6xl mx-auto min-h-20 gap-4">
           <h1 className="text-3xl font-black italic tracking-tighter uppercase leading-none text-white flex items-center gap-4">
             <Binary size={20} className="text-blue-400" />
             Decision Logic 
@@ -551,10 +543,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
 
         <div className="lg:col-span-3 space-y-8">
           {awaitingSample ? (
-            <div className="h-[70vh] flex flex-col items-center justify-center bg-slate-900/20 rounded-[3rem] border border-white/5 border-dashed">
-              <RefreshCcw className="animate-spin text-blue-500 mb-6" size={40} />
-              <p className="font-mono text-[10px] text-slate-500 tracking-[0.5em] uppercase">Loading sample…</p>
-            </div>
+            <GuideState label="Loading a supplier sample." />
           ) : (
             <>
               <div className="bg-slate-900/40 border border-white/5 p-4 rounded-[2.5rem] backdrop-blur-xl shadow-xl">
@@ -646,7 +635,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
                   {explainView === 'shap' && (
                     <div className="relative space-y-1 py-1">
                       {shapQuery.isPending && !shap ? (
-                        <PanelSpinner label="Loading SHAP…" />
+                        <GuideState label="Loading the SHAP explanation." />
                       ) : shapQuery.isError ? (
                         <div className="py-8 text-center text-sm text-red-400 font-mono">
                           SHAP request failed: {shapQuery.error?.message ?? 'unknown error'}
@@ -698,7 +687,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
 
                   {explainView === 'anchors' &&
                     (anchorsQuery.isPending && !anchors ? (
-                      <PanelSpinner label="Loading Anchors…" />
+                      <GuideState label="Loading the anchor explanation." />
                     ) : anchorsQuery.isError ? (
                       <div className="py-12 text-center text-sm text-red-400 font-mono">
                         Anchors request failed: {anchorsQuery.error?.message ?? 'unknown error'}
@@ -761,7 +750,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
 
                   {explainView === 'tree' &&
                     (localExplainQuery.isPending && !localExplainQuery.data ? (
-                      <PanelSpinner label="Loading Decision Tree…" />
+                      <GuideState label="Loading the decision tree." />
                     ) : localExplainQuery.isError ? (
                       <div className="py-16 text-center text-sm text-red-400 font-mono">
                         Decision tree request failed: {localExplainQuery.error?.message ?? 'unknown error'}
