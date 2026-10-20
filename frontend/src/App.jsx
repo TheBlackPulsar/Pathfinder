@@ -508,7 +508,7 @@ const App = () => {
                       ? 'text-amber-500'
                       : 'text-slate-400'
                 }`}>
-                  {evaluation?.calculator?.total_cost?.toLocaleString()}€
+                  {evaluation?.calculator?.total_cost?.toLocaleString()} €
                 </span>
                 <span className="text-lg text-slate-400">/</span>
                 <span className="text-lg font-mono text-slate-400">
@@ -654,7 +654,7 @@ const App = () => {
                           {visibleCardFields.includes('discount') && (
                             <DataRow
                               label="Discount"
-                              value={`${((s.discount_percent || 0) * 100).toFixed(0)}% (> ${s.discount_threshold || 5000})`}
+                              value={`${((s.discount_percent || 0) * 100).toFixed(0)} % (> ${s.discount_threshold || 5000})`}
                             />
                           )}
                           {visibleCardFields.includes('norm_system') && (

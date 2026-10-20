@@ -165,6 +165,8 @@ class SupplyChainAI:
             self.repository.scout_models,
             self.scout_features,
             self.data_path,
+            self.repository.judge_model,
+            self.judge_features,
         )
 
     def guide_global(self, scope: str = "part", part_id: int = 1):

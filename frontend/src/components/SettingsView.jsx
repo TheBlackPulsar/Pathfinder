@@ -68,7 +68,7 @@ const SettingsView = ({
               />
             </div>
             <div className="mt-3 text-right text-[10px] font-mono uppercase tracking-widest text-slate-400">
-              {Math.round(busyProgress)}%
+              {Math.round(busyProgress)} %
             </div>
           </div>
         </div>

@@ -329,7 +329,7 @@ const ModelInsightsView = ({ availablePartIds = [], scoutPartLabels = {} }) => {
                         className="shrink-0 text-blue-500 opacity-35 transition-all duration-200 group-hover:opacity-100 group-hover:text-blue-400"
                       />
                     </span>
-                    <span className="text-blue-400 font-bold">{(item.value * 100).toFixed(1)}%</span>
+                    <span className="text-blue-400 font-bold">{(item.value * 100).toFixed(1)} %</span>
                   </div>
                   
                   <div className="h-1 bg-slate-950 rounded-full overflow-hidden border border-white/5">
@@ -434,7 +434,7 @@ const ModelInsightsView = ({ availablePartIds = [], scoutPartLabels = {} }) => {
                             tickLine={false}
                             axisLine={false}
                             domain={[0, 1]}
-                            tickFormatter={(v) => `${(v * 100).toFixed(0)}%`}
+                            tickFormatter={(v) => `${(v * 100).toFixed(0)} %`}
                             label={{
                               value: 'Mean predicted probability',
                               angle: -90,
@@ -449,7 +449,7 @@ const ModelInsightsView = ({ availablePartIds = [], scoutPartLabels = {} }) => {
                             cursor={{ fill: '#ffffff05' }} 
                             contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e293b', borderRadius: '1rem' }} 
                             formatter={(value) => [
-                              `${(Number(value) * 100).toFixed(1)}%`,
+                              `${(Number(value) * 100).toFixed(1)} %`,
                               'Mean probability',
                             ]}
                           />

@@ -114,11 +114,11 @@ export default function ChainEditorDrawer({
                         : 'text-slate-300'
                   }`}
                 >
-                  {evaluation?.calculator?.total_cost?.toLocaleString() ?? '—'}€
+                  {evaluation?.calculator?.total_cost?.toLocaleString() ?? '—'} €
                 </span>
                 <span className="text-slate-500">/</span>
                 <span className="text-base text-slate-400">
-                  {aiEvaluation?.calculator?.total_cost?.toLocaleString() ?? '—'}€
+                  {aiEvaluation?.calculator?.total_cost?.toLocaleString() ?? '—'} €
                 </span>
               </div>
             </div>
@@ -137,11 +137,11 @@ export default function ChainEditorDrawer({
                         : 'text-slate-300'
                   }`}
                 >
-                  {((1 - (evaluation?.judge?.risk_score || 0)) * 100).toFixed(1)}%
+                  {((1 - (evaluation?.judge?.risk_score || 0)) * 100).toFixed(1)} %
                 </span>
                 <span className="text-slate-500">/</span>
                 <span className="text-base text-slate-400">
-                  {((1 - (aiEvaluation?.judge?.risk_score || 0)) * 100).toFixed(1)}%
+                  {((1 - (aiEvaluation?.judge?.risk_score || 0)) * 100).toFixed(1)} %
                 </span>
               </div>
             </div>
@@ -243,7 +243,7 @@ export default function ChainEditorDrawer({
                             {visibleCardFields.includes('reliability') && (
                               <DataRow
                                 label="Reliability"
-                                value={`${(s.reliability * 100).toFixed(0)}%`}
+                                value={`${(s.reliability * 100).toFixed(0)} %`}
                               />
                             )}
                             {visibleCardFields.includes('lead_time_days') && (
@@ -252,7 +252,7 @@ export default function ChainEditorDrawer({
                             {visibleCardFields.includes('country_risk') && (
                               <DataRow
                                 label="Country Risk"
-                                value={`${(s.country_risk * 100).toFixed(0)}%`}
+                                value={`${(s.country_risk * 100).toFixed(0)} %`}
                               />
                             )}
                             {visibleCardFields.includes('co2_per_unit') && (
@@ -264,7 +264,7 @@ export default function ChainEditorDrawer({
                             {visibleCardFields.includes('discount') && (
                               <DataRow
                                 label="Discount"
-                                value={`${((s.discount_percent || 0) * 100).toFixed(0)}% (> ${
+                                value={`${((s.discount_percent || 0) * 100).toFixed(0)} % (> ${
                                   s.discount_threshold || 5000
                                 })`}
                               />

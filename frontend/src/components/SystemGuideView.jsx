@@ -90,7 +90,7 @@ function PrototypeCard({ card, chain = false }) {
       <div className="mb-3 flex items-start justify-between gap-3">
         <div>
           <p className="text-sm text-slate-400">{card.role_label}</p>
-          <h3 className="text-lg font-semibold capitalize text-white">{card.title}</h3>
+          <h3 className={`${chain ? 'text-lg' : 'text-base'} font-semibold capitalize text-white`}>{card.title}</h3>
           {card.subtitle && <p className="text-sm text-slate-400">{card.subtitle}</p>}
         </div>
         <StatusLamp tone={card.lamp} label={card.lamp_label} />
@@ -184,6 +184,7 @@ export default function SystemGuideView({ partIds = [], partLabels = {} }) {
             <>
               <p>{query.data.forces?.sentence}</p>
               <ForceList items={query.data.forces?.items} />
+              <p className="text-sm text-slate-400">The longer the bar, the more it matters.</p>
             </>
           )}
 

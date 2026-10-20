@@ -14,13 +14,23 @@ _CACHE_LOCK = threading.Lock()
 _GLOBAL_CACHE: dict[tuple, dict] = {}
 _PREPARED_CACHE: dict[str, tuple] = {"token": None, "frame": None}
 
+_LOWER_CARRIES_MORE = {
+    "price",
+    "reliability",
+    "lead_time_days",
+    "country_risk",
+    "co2_per_unit",
+    "discount_threshold",
+    "tech_stack_score",
+}
+
 SCOUT_META = {
     "price": {"label": "Price", "kind": "money"},
     "reliability": {"label": "Reliability", "kind": "ratio"},
     "lead_time_days": {"label": "Lead time", "kind": "days"},
     "country_risk": {"label": "Country risk", "kind": "ratio"},
     "co2_per_unit": {"label": "CO₂", "kind": "kg"},
-    "discount_threshold": {"label": "Discount threshold", "kind": "money"},
+    "discount_threshold": {"label": "Discount threshold", "kind": "count"},
     "discount_percent": {"label": "Discount", "kind": "ratio"},
     "tech_stack_score": {"label": "Technology level", "kind": "ratio"},
 }
@@ -37,27 +47,59 @@ JUDGE_META = {
     "cost_co2_interaction": {"label": "Cost together with CO₂", "kind": "ratio"},
 }
 
-PART_COMPARE_KEYS = [
-    "price",
-    "reliability",
-    "lead_time_days",
-    "country_risk",
-    "co2_per_unit",
-    "discount_percent",
-]
+_SYNERGY_KEYS = {"tech_diversity", "norm_mismatch", "max_country_risk", "risk_reliability_ratio", "cost_co2_interaction"}
+_CHAIN_HIGHER_HELPS = {"tech_diversity", "avg_reliability"}
+# Phrases for a higher feature value: more stable, less stable, or almost no change.
+_CHAIN_DIRECTION_PHRASE = {
+    "tech_diversity": (
+        "Similar technology is more stable than different technology.",
+        "Similar technology is less stable than different technology.",
+        "Similar technology barely moves stability.",
+    ),
+    "norm_mismatch": (
+        "A mix of standards is more stable than one shared standard.",
+        "One shared standard is more stable than a mix.",
+        "A mix of standards barely moves stability.",
+    ),
+    "max_country_risk": (
+        "A higher country risk is more stable.",
+        "A higher country risk is less stable.",
+        "Country risk barely moves stability.",
+    ),
+    "avg_reliability": (
+        "Higher reliability is more stable.",
+        "Higher reliability is less stable.",
+        "Reliability barely moves stability.",
+    ),
+    "total_cost_norm": (
+        "Higher cost is more stable.",
+        "Higher cost is less stable.",
+        "Cost barely moves stability.",
+    ),
+    "avg_co2_impact": (
+        "Higher CO₂ is more stable.",
+        "Higher CO₂ is less stable.",
+        "CO₂ barely moves stability.",
+    ),
+    "avg_tech_level": (
+        "A higher technology level is more stable.",
+        "A higher technology level is less stable.",
+        "Technology level barely moves stability.",
+    ),
+    "risk_reliability_ratio": (
+        "A higher risk compared with reliability is more stable.",
+        "A higher risk compared with reliability is less stable.",
+        "Risk compared with reliability barely moves stability.",
+    ),
+    "cost_co2_interaction": (
+        "High cost together with high CO₂ is more stable.",
+        "High cost together with high CO₂ is less stable.",
+        "High cost together with high CO₂ barely moves stability.",
+    ),
+}
 
-CHAIN_COMPARE_KEYS = [
-    ("stability", "Stability", "points"),
-    ("total_cost", "Cost", "money"),
-    ("total_co2", "CO₂", "kg"),
-    ("max_lead_time", "Longest lead time", "days"),
-    ("max_country_risk", "Highest country risk", "ratio"),
-    ("avg_reliability", "Average reliability", "ratio"),
-    ("norm_mismatch", "Mixed norms", "flag"),
-]
 
-
-def explain_local(payload: dict, evaluate_fn, prepare_fn, scout_models: dict, scout_features: list[str], data_path: str) -> dict:
+def explain_local(payload: dict, evaluate_fn, prepare_fn, scout_models: dict, scout_features: list[str], data_path: str, judge_model=None, judge_features: list[str] | None = None) -> dict:
     chain = _index_chain(payload.get("chain") or [])
     candidates = _index_candidates(payload.get("candidates") or {})
     if len(chain) < 1:
@@ -72,10 +114,21 @@ def explain_local(payload: dict, evaluate_fn, prepare_fn, scout_models: dict, sc
     if current_eval.get("error"):
         return {"error": "This chain could not be scored."}
 
-    swaps = _score_swaps(part_ids, chain, candidates, evaluate_fn, current_eval)
-    counterfactual = _counterfactual_story(swaps, current_eval)
     reference = _reference_chain(part_ids, candidates, evaluate_fn)
-    weak_link = _weak_link_story(chain, reference, part_ids, evaluate_fn, current_eval)
+    counterfactual = _scout_counterfactual(
+        chain,
+        candidates,
+        part_ids,
+        prepare_fn,
+        scout_models,
+        scout_features,
+        reference,
+        evaluate_fn,
+        current_eval,
+        judge_model,
+        judge_features or [],
+    )
+    weak_link = _weak_link_story(chain, candidates, part_ids, prepare_fn, scout_models, scout_features, reference)
 
     forces_by_part = {}
     for part_id in part_ids:
@@ -88,6 +141,7 @@ def explain_local(payload: dict, evaluate_fn, prepare_fn, scout_models: dict, sc
             scout_features,
             data_path,
             candidates.get(part_id) or [],
+            reference.get(part_id),
         )
 
     focus = counterfactual.get("part_id") or (weak_link.get("highlight_part_id") or part_ids[0])
@@ -174,194 +228,6 @@ def _chain_lamp(evaluation: dict) -> dict:
     }
 
 
-def _score_swaps(part_ids, chain, candidates, evaluate_fn, current_eval) -> list[dict]:
-    current_stability = _stability_points(current_eval)
-    current_cost = float(current_eval.get("calculator", {}).get("total_cost") or 0.0)
-    swaps = []
-    for part_id in part_ids:
-        current = chain[part_id]
-        current_name = current.get("supplier_name")
-        best = None
-        for option in candidates.get(part_id, []):
-            if option.get("supplier_name") == current_name:
-                continue
-            trial = dict(chain)
-            trial[part_id] = option
-            trial_eval = evaluate_fn([trial[p] for p in part_ids])
-            if trial_eval.get("error"):
-                continue
-            stability = _stability_points(trial_eval)
-            cost = float(trial_eval.get("calculator", {}).get("total_cost") or 0.0)
-            record = {
-                "part_id": part_id,
-                "part_name": current.get("part_name") or option.get("part_name") or f"Material {part_id}",
-                "from_supplier": current,
-                "to_supplier": option,
-                "from_name": current_name,
-                "to_name": option.get("supplier_name"),
-                "stability": stability,
-                "stability_delta": round(stability - current_stability, 1),
-                "cost": cost,
-                "cost_delta": round(cost - current_cost, 2),
-                "evaluation": trial_eval,
-                "current_evaluation": current_eval,
-            }
-            if best is None or _swap_rank(record) > _swap_rank(best):
-                best = record
-        if best is not None:
-            swaps.append(best)
-    return swaps
-
-
-def _swap_rank(record: dict) -> tuple:
-    # Prefer a real stability gain, then a smaller cost increase, then any smaller loss.
-    return (record["stability_delta"], -record["cost_delta"])
-
-
-def _counterfactual_story(swaps: list[dict], current_eval: dict) -> dict:
-    if not swaps:
-        return {
-            "available": False,
-            "narrative": "There is no other listed supplier to compare with this chain.",
-            "rows": [],
-        }
-
-    improving = [s for s in swaps if s["stability_delta"] >= 3]
-    chosen = max(improving or swaps, key=_swap_rank)
-    improves = chosen["stability_delta"] >= 3
-    rows = _delta_rows(chosen)
-    narrative = _narrative(chosen, improves)
-    return {
-        "available": True,
-        "improves": improves,
-        "part_id": chosen["part_id"],
-        "part_name": chosen["part_name"],
-        "from_name": chosen["from_name"],
-        "to_name": chosen["to_name"],
-        "narrative": narrative,
-        "stability_delta": chosen["stability_delta"],
-        "rows": rows,
-        "current_stability": _stability_points(current_eval),
-        "alternative_stability": chosen["stability"],
-    }
-
-
-def _narrative(chosen: dict, improves: bool) -> str:
-    part = chosen["part_name"]
-    origin = chosen["from_name"]
-    target = chosen["to_name"]
-    consequence = _dependency_clause(chosen)
-    old_s = _stability_points(chosen["current_evaluation"])
-    new_s = chosen["stability"]
-    old_c = _format_kind(float(chosen["current_evaluation"].get("calculator", {}).get("total_cost") or 0), "money")
-    new_c = _format_kind(chosen["cost"], "money")
-    if abs(new_s - old_s) < 0.05:
-        stability_clause = f"Stability stays at {old_s:.1f}%"
-    elif new_s > old_s:
-        stability_clause = f"Stability rises from {old_s:.1f}% to {new_s:.1f}%"
-    else:
-        stability_clause = f"Stability falls from {old_s:.1f}% to {new_s:.1f}%"
-    outcome = f"{stability_clause}, and cost moves from {old_c} to {new_c}."
-    if improves:
-        opening = f"Replace the {part} supplier {origin} with {target}."
-    else:
-        opening = (
-            f"No listed supplier raises this chain's stability in a meaningful way. "
-            f"The closest change replaces the {part} supplier {origin} with {target}."
-        )
-    parts = [opening]
-    if consequence:
-        parts.append(consequence)
-    parts.append(outcome)
-    return " ".join(parts)
-
-
-def _dependency_clause(chosen: dict) -> str:
-    old = chosen["from_supplier"]
-    new = chosen["to_supplier"]
-    old_eval = chosen["current_evaluation"]
-    new_eval = chosen["evaluation"]
-    old_feats = old_eval.get("features") or {}
-    new_feats = new_eval.get("features") or {}
-    clauses = []
-
-    old_risk = _num(old.get("country_risk"))
-    peak = _num(old_feats.get("max_country_risk"))
-    new_peak = _num(new_feats.get("max_country_risk"))
-    if old_risk is not None and peak is not None and abs(old_risk - peak) <= 0.02 and new_peak is not None and new_peak < peak - 0.01:
-        clauses.append("This supplier carried the highest country risk in the chain, so replacing them lowers that peak as well.")
-
-    old_norm = old.get("norm_system")
-    new_norm = new.get("norm_system")
-    old_mix = _num(old_feats.get("norm_mismatch"))
-    new_mix = _num(new_feats.get("norm_mismatch"))
-    if old_norm and new_norm and old_norm != new_norm and old_mix is not None and new_mix is not None and old_mix != new_mix:
-        if new_mix < old_mix:
-            clauses.append("The new supplier uses the same norm as the rest of the chain, so the norm mix disappears.")
-        else:
-            clauses.append("The new supplier uses a different norm, so the chain no longer shares one norm.")
-
-    if not clauses:
-        return ""
-    return clauses[0]
-
-
-def _delta_rows(chosen: dict) -> list[dict]:
-    rows = []
-    old = chosen["from_supplier"]
-    new = chosen["to_supplier"]
-    for key in PART_COMPARE_KEYS:
-        if key not in old or key not in new:
-            continue
-        if not _noticeable(key, old.get(key), new.get(key)):
-            continue
-        meta = SCOUT_META[key]
-        rows.append(
-            {
-                "group": _material_group(chosen),
-                "label": meta["label"],
-                "current": _format_feature(key, old.get(key), SCOUT_META),
-                "alternative": _format_feature(key, new.get(key), SCOUT_META),
-                "change": _format_delta(key, old.get(key), new.get(key), SCOUT_META),
-                "tone": _part_tone(key, old.get(key), new.get(key)),
-                "_mag": abs((_num(new.get(key)) or 0) - (_num(old.get(key)) or 0)),
-            }
-        )
-
-    old_eval = chosen["current_evaluation"]
-    new_eval = chosen["evaluation"]
-    current_values = _chain_values(old_eval)
-    next_values = _chain_values(new_eval)
-    for key, label, kind in CHAIN_COMPARE_KEYS:
-        if key not in current_values or key not in next_values:
-            continue
-        if not _noticeable_kind(kind, current_values[key], next_values[key]):
-            continue
-        rows.append(
-            {
-                "group": "Effect on the chain",
-                "label": label,
-                "current": _format_kind(current_values[key], kind),
-                "alternative": _format_kind(next_values[key], kind),
-                "change": _format_kind_delta(kind, current_values[key], next_values[key]),
-                "tone": _chain_tone(key, current_values[key], next_values[key]),
-                "_mag": abs(float(next_values[key]) - float(current_values[key])),
-                "_pin": key == "stability",
-            }
-        )
-    kept = []
-    for group in (_material_group(chosen), "Effect on the chain"):
-        grouped = [row for row in rows if row["group"] == group]
-        pinned = [row for row in grouped if row.get("_pin")]
-        rest = [row for row in grouped if not row.get("_pin")]
-        rest.sort(key=lambda row: row.get("_mag", 0), reverse=True)
-        for row in pinned + rest:
-            row.pop("_mag", None)
-            row.pop("_pin", None)
-            kept.append(row)
-    return kept
-
-
 def _material_group(chosen: dict) -> str:
     name = str(chosen.get("part_name") or "Material").strip()
     if not name:
@@ -369,35 +235,12 @@ def _material_group(chosen: dict) -> str:
     return name[:1].upper() + name[1:]
 
 
-def _chain_values(evaluation: dict) -> dict:
-    calc = evaluation.get("calculator") or {}
-    feats = evaluation.get("features") or {}
-    return {
-        "stability": _stability_points(evaluation),
-        "total_cost": float(calc.get("total_cost") or 0),
-        "total_co2": float(calc.get("total_co2") or 0),
-        "max_lead_time": float(calc.get("max_lead_time") or 0),
-        "max_country_risk": _num(feats.get("max_country_risk")),
-        "avg_reliability": _num(feats.get("avg_reliability")),
-        "norm_mismatch": _num(feats.get("norm_mismatch")),
-    }
-
-
 def _part_tone(key: str, current, alternative) -> str:
     delta = (_num(alternative) or 0) - (_num(current) or 0)
     if abs(delta) < 1e-9:
         return "neutral"
-    lower_helps = key in {"price", "lead_time_days", "country_risk", "co2_per_unit"}
+    lower_helps = key in _LOWER_CARRIES_MORE
     helps = delta < 0 if lower_helps else delta > 0
-    return "helps" if helps else "hurts"
-
-
-def _chain_tone(key: str, current, alternative) -> str:
-    delta = float(alternative) - float(current)
-    if abs(delta) < 1e-9:
-        return "neutral"
-    higher_helps = key in {"stability", "avg_reliability"}
-    helps = delta > 0 if higher_helps else delta < 0
     return "helps" if helps else "hurts"
 
 
@@ -407,57 +250,55 @@ def _reference_chain(part_ids: list[int], candidates: dict, evaluate_fn) -> dict
     shortlist = {part_id: candidates.get(part_id) or [] for part_id in part_ids}
     if any(not shortlist[part_id] for part_id in part_ids):
         return {}
-    result = optimize_candidates(shortlist, None, lambda suppliers, _qty: evaluate_fn(suppliers))
+    result = optimize_candidates(shortlist, None, lambda suppliers, _qty: evaluate_fn(suppliers, _qty))
     return _index_chain(result.get("recommended_selection") or [])
 
 
-def _weak_link_story(chain: dict, reference: dict, part_ids: list[int], evaluate_fn, current_eval: dict) -> dict:
-    current_stability = _stability_points(current_eval)
+def _weak_link_story(chain, candidates, part_ids, prepare_fn, scout_models, scout_features, reference) -> dict:
     parts = []
     for part_id in part_ids:
+        model = scout_models.get(int(part_id))
         current = chain.get(part_id)
-        chosen = reference.get(part_id)
-        if current is None or chosen is None:
+        recommended = reference.get(part_id)
+        listed = [row for row in candidates.get(part_id, []) if isinstance(row, dict)]
+        if model is None or current is None or recommended is None or not listed:
             continue
-        same = current.get("supplier_name") == chosen.get("supplier_name")
+        ranked = _ranked_listed(listed, model, prepare_fn, scout_features)
+        same = current.get("supplier_name") == recommended.get("supplier_name")
+        current_item = next((item for item in ranked if item["name"] == current.get("supplier_name")), None)
+        recommended_item = next((item for item in ranked if item["name"] == recommended.get("supplier_name")), None)
         if same:
             points = 0.0
-        else:
-            trial = dict(chain)
-            trial[part_id] = chosen
-            trial_eval = evaluate_fn([trial[p] for p in part_ids])
-            if trial_eval.get("error"):
-                continue
-            points = round(_stability_points(trial_eval) - current_stability, 1)
-        if same:
             effect = "on"
-        elif points > 0.5:
-            effect = "short"
-        elif points < -0.5:
-            effect = "stronger"
+            reason = ""
         else:
-            effect = "barely changes"
+            current_score = current_item["score"] if current_item is not None else 0.0
+            recommended_score = recommended_item["score"] if recommended_item is not None else current_score
+            points = round(abs(recommended_score - current_score) * 100, 1)
+            effect = "short" if points > 0.5 else "close"
+            reason = _main_difference(model, scout_features, current, recommended)
         parts.append(
             {
                 "part_id": part_id,
-                "part_name": current.get("part_name") or chosen.get("part_name") or f"Material {part_id}",
+                "part_name": current.get("part_name") or recommended.get("part_name") or f"Material {part_id}",
                 "supplier_name": current.get("supplier_name"),
-                "alternative_name": chosen.get("supplier_name"),
+                "alternative_name": recommended.get("supplier_name"),
                 "points": points,
                 "effect": effect,
-                "effect_label": _effect_label(points, effect),
+                "effect_label": "Recommended supplier" if effect == "on" else "Not the recommended supplier",
+                "reason": reason,
             }
         )
     if not parts:
         return {"sentence": "Every material has only one listed supplier, so no swap can be compared.", "parts": []}
 
-    meaningful = [part for part in parts if part["effect"] in {"short", "stronger"}]
-    highlight = max(meaningful, key=lambda part: abs(part["points"])) if meaningful else None
+    off = [part for part in parts if part["effect"] != "on"]
+    highlight = max(off, key=lambda part: part["points"]) if off else None
     for part in parts:
         part["highlight"] = highlight is not None and part["part_id"] == highlight["part_id"]
     if highlight is None:
         return {
-            "sentence": "Every material is on the best chain. None of them is pulling it down.",
+            "sentence": "Every material already uses the recommended supplier. Use the arrow button on the left to open the main dashboard slider and explore other suppliers to learn more.",
             "parts": parts,
             "highlight_part_id": None,
         }
@@ -468,68 +309,140 @@ def _weak_link_story(chain: dict, reference: dict, part_ids: list[int], evaluate
     }
 
 
-def _effect_label(points: float, effect: str) -> str:
-    amount = f"{abs(points):.1f}"
-    if effect == "on":
-        return "On the best chain"
-    if effect == "short":
-        return f"Below the best chain · −{amount} points"
-    if effect == "stronger":
-        return f"Stronger than the best chain · {amount} points"
-    if abs(points) < 0.05:
-        return "Same stability"
-    return f"Almost the same · {amount} points"
-
-
 def _weak_sentence(highlight: dict) -> str:
     name = highlight["part_name"]
-    if highlight["effect"] == "short":
-        return (
-            f"The {name} choice is below the best chain. "
-            f"{highlight['supplier_name']} is {abs(highlight['points']):.1f} stability points "
-            f"under {highlight['alternative_name']}."
-        )
-    if highlight["effect"] == "stronger":
-        return (
-            f"The {name} choice is stronger than the supplier on the best chain. "
-            f"{highlight['supplier_name']} is {abs(highlight['points']):.1f} stability points "
-            f"above {highlight['alternative_name']}."
-        )
-    return "No single material is pulling this chain down."
+    return f"Start with the {name}. Its recommended supplier is {highlight['alternative_name']}."
 
 
-def _local_forces(supplier: dict, part_id: int, prepare_fn, scout_models: dict, scout_features: list[str], data_path: str, shortlist: list | None = None) -> dict:
+def _main_difference(model, features: list[str], current: dict, top_row: dict) -> str:
+    for key in _ordered_features(model, features):
+        if key not in SCOUT_META:
+            continue
+        current_value = _scout_value(current, key)
+        top_value = _scout_value(top_row, key)
+        if current_value is None or top_value is None or not _noticeable(key, current_value, top_value):
+            continue
+        label = SCOUT_META[key]["label"]
+        there = _format_feature(key, top_value, SCOUT_META)
+        now = _format_feature(key, current_value, SCOUT_META)
+        return f"Main difference: {label} is {there} for the recommended supplier and {now} for the current choice."
+    return ""
+
+
+def _feature_weights(model, features: list[str]) -> dict[str, float]:
+    importances = getattr(model, "feature_importances_", None) if model is not None else None
+    if importances is None or len(importances) != len(features):
+        return {name: 1.0 for name in features}
+    return {name: float(importances[pos]) for pos, name in enumerate(features)}
+
+
+def _ordered_features(model, features: list[str]) -> list[str]:
+    weights = _feature_weights(model, features)
+    return sorted(features, key=lambda name: weights.get(name, 0.0), reverse=True)
+
+
+def _weight_phrase(key: str) -> str:
+    if key in _LOWER_CARRIES_MORE:
+        return "Lower is better"
+    return "Higher is better"
+
+
+def _focus_items(model, features: list[str], meta: dict, limit: int = 3) -> list[dict]:
+    weights = _feature_weights(model, features)
+    total = sum(weights.values()) or 1.0
+    items = []
+    for key in _ordered_features(model, features):
+        if key not in meta:
+            continue
+        items.append(
+            {
+                "label": meta[key]["label"],
+                "direction": "focus",
+                "direction_label": _weight_phrase(key),
+                "share": round(weights[key] / total, 3),
+                "certainty": "steady",
+                "certainty_label": "",
+            }
+        )
+        if len(items) == limit:
+            break
+    return items
+
+
+def _portrait_items(model, features: list[str], supplier: dict, frame: pd.DataFrame | None) -> list[dict]:
+    weights = _feature_weights(model, features)
+    total = sum(weights.values()) or 1.0
+    items = []
+    for key in _ordered_features(model, features):
+        if key not in SCOUT_META:
+            continue
+        value = _scout_value(supplier, key)
+        if _num(value) is None:
+            continue
+        direction = "focus"
+        direction_label = _weight_phrase(key)
+        if frame is not None and key in frame.columns:
+            median = pd.to_numeric(frame[key], errors="coerce").median()
+            if _num(median) is not None and _noticeable(key, value, median):
+                lower = _num(value) < _num(median)
+                good = lower if key in _LOWER_CARRIES_MORE else not lower
+                direction = "supports" if good else "against"
+                place = "lower" if lower else "higher"
+                verdict = "better" if good else "worse"
+                direction_label = f"{place.capitalize()} than most suppliers, so this is {verdict}"
+            elif _num(median) is not None:
+                direction_label = "Close to most suppliers"
+        items.append(
+            {
+                "label": SCOUT_META[key]["label"],
+                "value_label": _format_feature(key, value, SCOUT_META),
+                "direction": direction,
+                "direction_label": direction_label,
+                "share": round(weights[key] / total, 3),
+                "certainty": "steady",
+                "certainty_label": "",
+            }
+        )
+        if len(items) == 3:
+            break
+    return items
+
+
+def _local_forces(supplier: dict, part_id: int, prepare_fn, scout_models: dict, scout_features: list[str], _data_path: str, shortlist: list | None = None, recommended: dict | None = None) -> dict:
     model = scout_models.get(int(part_id))
     part_name = supplier.get("part_name") or f"Material {part_id}"
     if model is None:
         return _empty_forces(part_id, part_name, supplier.get("supplier_name"), "This material has no scored recommendation yet.")
 
-    frame = _scout_matrix(data_path, part_id, prepare_fn, scout_features)
     instance = _instance_vector(supplier, prepare_fn, scout_features)
-    if frame is None or instance is None or len(frame) < 20:
-        return _empty_forces(part_id, part_name, supplier.get("supplier_name"), "There is not enough comparable supplier data for this material.")
-
-    probability = float(_predict(model, instance.reshape(1, -1), scout_features)[0])
-    items, steady = _delta_items(
+    probability = float(_predict(model, instance.reshape(1, -1), scout_features)[0]) if instance is not None else None
+    recommended_name = recommended.get("supplier_name") if isinstance(recommended, dict) else None
+    lamp, lamp_label = _shortlist_lamp(
+        supplier,
+        probability or 0.0,
+        shortlist or [],
         model,
-        frame[scout_features].to_numpy(dtype=float),
-        instance,
+        prepare_fn,
         scout_features,
-        SCOUT_META,
-        threshold=0.5,
-        positive_means="makes a recommendation more likely",
-        negative_means="works against a recommendation",
-        n_boot=8,
+        recommended_name,
     )
-    lamp, lamp_label = _shortlist_lamp(supplier, probability, shortlist or [], model, prepare_fn, scout_features)
-    sentence = _force_sentence(supplier.get("supplier_name") or "This supplier", items, lamp_label, steady, "recommendation")
+    name = supplier.get("supplier_name") or "This supplier"
+    same = recommended_name is not None and name == recommended_name
+    if recommended_name and same:
+        sentence = f"{name} is the recommended {part_name} supplier. These properties matter most."
+    elif recommended_name:
+        sentence = f"{name} is not the recommended {part_name} supplier. {recommended_name} is. These properties matter most."
+    else:
+        sentence = f"These properties matter most for {name}."
+    frame = _scout_matrix(_data_path, part_id, prepare_fn, scout_features)
+    items = _portrait_items(model, scout_features, supplier, frame)
     return {
         "part_id": part_id,
         "part_name": part_name,
         "supplier_name": supplier.get("supplier_name"),
         "lamp": lamp,
         "lamp_label": lamp_label,
-        "probability_label": f"{probability * 100:.0f}%",
+        "probability_label": f"{probability * 100:.0f} %" if probability is not None else "—",
         "sentence": sentence,
         "items": items,
     }
@@ -556,20 +469,24 @@ def _probability_lamp(probability: float) -> tuple[str, str]:
     return "unlikely", "Unlikely recommendation"
 
 
-def _shortlist_lamp(supplier: dict, probability: float, shortlist: list, model, prepare_fn, features: list[str]) -> tuple[str, str]:
+def _shortlist_lamp(supplier: dict, probability: float, shortlist: list, model, prepare_fn, features: list[str], recommended_name: str | None = None) -> tuple[str, str]:
     listed = [row for row in shortlist if isinstance(row, dict)]
     if not listed:
         return _probability_lamp(probability)
     name = supplier.get("supplier_name")
     if name not in {row.get("supplier_name") for row in listed}:
         return "unlikely", "Not recommended"
+    if recommended_name:
+        if name == recommended_name:
+            return "clear", "Recommended"
+        return "close", "Likely recommendation"
     best_name = _best_listed_name(listed, model, prepare_fn, features)
     if best_name and best_name == name:
         return "clear", "Best option"
     return "close", "Likely recommendation"
 
 
-def _best_listed_name(shortlist: list, model, prepare_fn, features: list[str]) -> str | None:
+def _ranked_listed(shortlist: list, model, prepare_fn, features: list[str]) -> list[dict]:
     rows = []
     vectors = []
     for index, row in enumerate(shortlist):
@@ -581,19 +498,236 @@ def _best_listed_name(shortlist: list, model, prepare_fn, features: list[str]) -
         rows.append((index, row))
         vectors.append(vector)
     if not vectors:
-        return None
+        return []
     probabilities = _predict(model, np.vstack(vectors), features)
-    best_name = None
-    best_key = None
+    ranked = []
     for (index, row), score in zip(rows, probabilities):
         cost = row.get("effective_total_cost")
         if cost is None:
             cost = row.get("price") or 0
-        key = (-float(score), float(cost), index)
-        if best_key is None or key < best_key:
-            best_key = key
-            best_name = row.get("supplier_name")
-    return best_name
+        ranked.append(
+            {
+                "name": row.get("supplier_name"),
+                "row": row,
+                "score": float(score),
+                "cost": float(cost),
+                "index": index,
+            }
+        )
+    ranked.sort(key=lambda item: (-item["score"], item["cost"], item["index"]))
+    return ranked
+
+
+def _best_listed_name(shortlist: list, model, prepare_fn, features: list[str]) -> str | None:
+    ranked = _ranked_listed(shortlist, model, prepare_fn, features)
+    if not ranked:
+        return None
+    return ranked[0]["name"]
+
+
+def _scout_counterfactual(chain, candidates, part_ids, prepare_fn, scout_models, scout_features, reference, evaluate_fn, current_eval, judge_model, judge_features) -> dict:
+    choices = []
+    for part_id in part_ids:
+        model = scout_models.get(int(part_id))
+        current = chain.get(part_id)
+        recommended = reference.get(part_id)
+        listed = [row for row in candidates.get(part_id, []) if isinstance(row, dict)]
+        if model is None or current is None or recommended is None or not listed:
+            continue
+        ranked = _ranked_listed(listed, model, prepare_fn, scout_features)
+        scout_top_name = ranked[0]["name"] if ranked else None
+        same = current.get("supplier_name") == recommended.get("supplier_name")
+        current_item = next((item for item in ranked if item["name"] == current.get("supplier_name")), None)
+        recommended_item = next((item for item in ranked if item["name"] == recommended.get("supplier_name")), None)
+        if same or current_item is None or recommended_item is None:
+            gap = 0.0 if same else 1.0
+        else:
+            gap = abs(recommended_item["score"] - current_item["score"])
+        importances = getattr(model, "feature_importances_", None)
+        weight = {name: float(importances[pos]) for pos, name in enumerate(scout_features)} if importances is not None and len(importances) == len(scout_features) else {}
+        choices.append(
+            {
+                "part_id": part_id,
+                "part_name": current.get("part_name") or recommended.get("part_name") or f"Material {part_id}",
+                "from_name": current.get("supplier_name"),
+                "to_name": recommended.get("supplier_name"),
+                "from_supplier": current,
+                "to_supplier": recommended,
+                "same": same,
+                "gap": gap,
+                "weight": weight,
+                "scout_top_name": scout_top_name,
+            }
+        )
+    if not choices:
+        return {
+            "available": False,
+            "narrative": "There is no other listed supplier to compare with this chain.",
+            "rows": [],
+        }
+    off = [choice for choice in choices if not choice["same"]]
+    chosen = max(off, key=lambda choice: choice["gap"]) if off else choices[0]
+    part = chosen["part_name"]
+    if not off:
+        narrative = "Every material already uses the recommended supplier. Use the arrow button on the left to open the main dashboard slider and explore other suppliers to learn more."
+        rows = []
+        from_name = None
+        to_name = None
+    else:
+        supplier_rows = _scout_delta_rows(chosen, scout_features)
+        chain_rows = _chain_delta_rows(chain, part_ids, chosen, evaluate_fn, current_eval, judge_model, judge_features)
+        narrative = _difference_narrative(chosen, supplier_rows, chain_rows)
+        rows = supplier_rows + chain_rows
+        from_name = chosen["from_name"]
+        to_name = chosen["to_name"]
+    return {
+        "available": True,
+        "improves": not chosen["same"],
+        "part_id": chosen["part_id"],
+        "part_name": part,
+        "from_name": from_name,
+        "to_name": to_name,
+        "narrative": narrative,
+        "rows": rows,
+    }
+
+
+def _scout_value(row: dict, key: str):
+    if row.get(key) is not None:
+        return row.get(key)
+    if key == "tech_stack_score":
+        from app.core.supply_chain.constants import TECH_STACK_SCORE_MAP
+
+        return TECH_STACK_SCORE_MAP.get(row.get("tech_stack"))
+    return None
+
+
+def _scout_delta_rows(chosen: dict, scout_features: list[str]) -> list[dict]:
+    weight = chosen.get("weight") or {}
+    ordered = sorted(scout_features, key=lambda name: weight.get(name, 0.0), reverse=True)
+    rows = []
+    old = chosen["from_supplier"]
+    new = chosen["to_supplier"]
+    for key in ordered:
+        if key not in SCOUT_META:
+            continue
+        current = _scout_value(old, key)
+        alternative = _scout_value(new, key)
+        if current is None or alternative is None or not _noticeable(key, current, alternative):
+            continue
+        meta = SCOUT_META[key]
+        rows.append(
+            {
+                "group": "",
+                "label": meta["label"],
+                "current": _format_feature(key, current, SCOUT_META),
+                "alternative": _format_feature(key, alternative, SCOUT_META),
+                "change": _format_delta(key, current, alternative, SCOUT_META),
+                "tone": _part_tone(key, current, alternative),
+            }
+        )
+    return rows
+
+
+def _chain_delta_rows(chain, part_ids, chosen, evaluate_fn, current_eval, judge_model, judge_features) -> list[dict]:
+    if not judge_features:
+        return []
+    trial = dict(chain)
+    trial[chosen["part_id"]] = chosen["to_supplier"]
+    trial_eval = evaluate_fn([trial[part_id] for part_id in part_ids])
+    if trial_eval.get("error"):
+        return []
+    current_features = current_eval.get("features") or {}
+    next_features = trial_eval.get("features") or {}
+    weights = _feature_weights(judge_model, judge_features)
+    rows = []
+    for key in sorted(judge_features, key=lambda name: weights.get(name, 0.0), reverse=True):
+        if key not in JUDGE_META or key == "total_cost_norm":
+            continue
+        current = current_features.get(key)
+        alternative = next_features.get(key)
+        if current is None or alternative is None or not _noticeable(key, current, alternative, JUDGE_META):
+            continue
+        meta = JUDGE_META[key]
+        rows.append(
+            {
+                "group": "Important synergy factors",
+                "label": meta["label"],
+                "current": _format_feature(key, current, JUDGE_META),
+                "alternative": _format_feature(key, alternative, JUDGE_META),
+                "change": _format_delta(key, current, alternative, JUDGE_META),
+                "tone": _chain_feature_tone(key, current, alternative),
+                "synergy": key in _SYNERGY_KEYS,
+            }
+        )
+    return rows
+
+
+def _chain_feature_tone(key: str, current, alternative) -> str:
+    delta = (_num(alternative) or 0) - (_num(current) or 0)
+    if abs(delta) < 1e-9:
+        return "neutral"
+    helps = delta > 0 if key in _CHAIN_HIGHER_HELPS else delta < 0
+    return "helps" if helps else "hurts"
+
+
+def _difference_narrative(chosen: dict, supplier_rows: list[dict], chain_rows: list[dict]) -> str:
+    part = chosen["part_name"]
+    recommended = chosen["to_name"]
+    current = chosen["from_name"]
+    sentences = [f"The recommended {part} supplier is {recommended}. Your choice is {current}."]
+    comparison = _better_worse_sentence("Your choice", supplier_rows)
+    if comparison:
+        sentences.append(comparison)
+    synergy_comparison = _better_worse_sentence("For the important synergy factors, your choice", chain_rows)
+    if synergy_comparison:
+        sentences.append(synergy_comparison)
+    if not comparison and not synergy_comparison:
+        sentences.append("None of the listed properties differs enough to explain the change.")
+    synergy = [row for row in chain_rows if row.get("synergy") and row["tone"] == "helps"]
+    chain_better = [row for row in chain_rows if row["tone"] == "helps" and not row.get("synergy")]
+    reason_rows = synergy or chain_better
+    if reason_rows:
+        labels = [row["label"] for row in reason_rows]
+        scout_top = chosen.get("scout_top_name")
+        if scout_top and scout_top == current and scout_top != recommended:
+            lead = f"Your choice has the highest single score, but the recommendation still chooses {recommended}"
+        else:
+            lead = f"The recommendation still chooses {recommended}"
+        if synergy:
+            sentences.append(f"{lead}, because {_join(labels)} {_is_are(labels)} essential for how the suppliers work together.")
+        else:
+            sentences.append(f"{lead}, because {_join(labels)} {_matter(labels)} for the whole chain.")
+    else:
+        sentences.append(f"The recommendation still chooses {recommended} because of the chain as a whole.")
+    return " ".join(sentences)
+
+
+def _better_worse_sentence(subject: str, rows: list[dict]) -> str:
+    better = [row["label"] for row in rows if row["tone"] == "hurts"]
+    worse = [row["label"] for row in rows if row["tone"] == "helps"]
+    if better and worse:
+        return f"{subject} is better on {_join(better)}, and worse on {_join(worse)}."
+    if better:
+        return f"{subject} is better on {_join(better)}."
+    if worse:
+        return f"{subject} is worse on {_join(worse)}."
+    return ""
+
+
+def _singular_subject(items: list[str]) -> bool:
+    if len(items) != 1:
+        return False
+    label = items[0].lower()
+    return not (label.endswith("s") and not label.endswith("ss"))
+
+
+def _is_are(items: list[str]) -> str:
+    return "is" if _singular_subject(items) else "are"
+
+
+def _matter(items: list[str]) -> str:
+    return "matters" if _singular_subject(items) else "matter"
 
 
 def _global_part(part_id: int, prepare_fn, scout_models: dict, scout_features: list[str], data_path: str) -> dict:
@@ -616,16 +750,13 @@ def _global_part(part_id: int, prepare_fn, scout_models: dict, scout_features: l
     matrix = frame[scout_features].to_numpy(dtype=float)
     probs = _predict(model, matrix, scout_features)
     labels = (probs >= 0.5).astype(int)
-    sample_idx = _spread_indices(probs, 8)
-    collected = []
-    for idx in sample_idx:
-        medians, _, _ = _bootstrap_deltas(model, matrix, matrix[idx], scout_features, threshold=0.5, n_boot=6)
-        collected.append(medians)
-    items = _aggregate_force_items(collected, scout_features, SCOUT_META, "usually supports the result", "usually works against the result")
-    force_sentence = _global_force_sentence(items, part_name, "recommendation")
+    items = _focus_items(model, scout_features, SCOUT_META)
+    force_sentence = _focus_sentence(items, part_name)
 
     rules = _rule_matrix(matrix, labels, scout_features, SCOUT_META, "Recommended", "Not the usual recommendation", "suppliers")
-    prototypes = _supplier_prototypes(frame, probs, scout_features)
+    label_weight = {SCOUT_META[name]["label"]: weight for name, weight in _feature_weights(model, scout_features).items() if name in SCOUT_META}
+    rules["columns"] = sorted(rules.get("columns") or [], key=lambda label: label_weight.get(label, 0.0), reverse=True)
+    prototypes = _supplier_prototypes(frame, probs, scout_features, model)
     return {
         "scope": "part",
         "part_id": part_id,
@@ -683,9 +814,10 @@ def _global_chain(prepare_fn, judge_features_fn, judge_model, judge_features, da
         collected,
         judge_features,
         JUDGE_META,
-        "usually supports the result",
-        "usually works against the result",
+        "usually makes the chain more stable",
+        "usually makes the chain less stable",
     )
+    items = _clarify_chain_forces(items, judge_model, matrix, judge_features)
     rules = _rule_matrix(matrix, labels, judge_features, JUDGE_META, "Usually stable", "Usually unsteady", "chains")
     prototypes = _chain_prototypes(summaries, risks_arr)
     return {
@@ -777,20 +909,30 @@ def _nearest_to_center(matrix: np.ndarray, pool: np.ndarray) -> int:
     return int(pool[int(np.argmin(distances))])
 
 
-def _supplier_prototypes(frame: pd.DataFrame, probs: np.ndarray, features: list[str]) -> list[dict]:
+def _focus_sentence(items: list[dict], subject: str) -> str:
+    if not items:
+        return f"No single property decides {subject}."
+    return f"For {subject}, these properties move the result the most."
+
+
+def _top_row_index(frame: pd.DataFrame, probs: np.ndarray) -> int:
+    costs = frame["price"].to_numpy(dtype=float) if "price" in frame.columns else np.zeros(len(frame))
+    return min(range(len(probs)), key=lambda index: (-float(probs[index]), float(costs[index]), index))
+
+
+def _supplier_prototypes(frame: pd.DataFrame, probs: np.ndarray, features: list[str], model=None) -> list[dict]:
     matrix = frame[features].to_numpy(dtype=float)
-    positive_pool = np.where(probs >= 0.62)[0]
-    if len(positive_pool) == 0:
-        positive_pool = np.array([int(np.argmax(probs))])
+    positive = _top_row_index(frame, probs)
     negative_pool = np.where(probs < 0.45)[0]
     if len(negative_pool) == 0:
         negative_pool = np.array([int(np.argmin(probs))])
-
-    positive = _nearest_to_center(matrix, positive_pool)
-    negative = _nearest_to_center(matrix, negative_pool)
+    negative_pool = negative_pool[negative_pool != positive]
+    if len(negative_pool) == 0:
+        negative = int(np.argmin(probs))
+    else:
+        negative = _nearest_to_center(matrix, negative_pool)
     if negative == positive:
-        others = negative_pool[negative_pool != positive]
-        negative = int(others[int(np.argmin(probs[others]))]) if len(others) else int(np.argmin(probs))
+        negative = int(np.argmin(probs))
 
     borderline = None
     for idx in np.argsort(np.abs(probs - 0.5)):
@@ -799,27 +941,114 @@ def _supplier_prototypes(frame: pd.DataFrame, probs: np.ndarray, features: list[
             borderline = idx
             break
 
+    ordered = [key for key in _ordered_features(model, features) if key in SCOUT_META]
     specs = [
-        (positive, "positive", "Positive case", "A supplier this material usually recommends."),
-        (borderline, "borderline", "Borderline case", "Near the line between recommended and not recommended. Small differences can change the result."),
-        (negative, "negative", "Negative case", "A supplier this material usually turns down."),
+        (positive, "positive", "Positive case", "clear", "Likely recommendation"),
+        (borderline, "borderline", "Borderline case", "close", "Close call"),
+        (negative, "negative", "Negative case", "unlikely", "Unlikely recommendation"),
     ]
     cards = []
-    for index, role, label, sentence in specs:
+    for index, role, label, lamp, lamp_label in specs:
         if index is None:
             continue
-        cards.append(_supplier_card(frame.iloc[index], float(probs[index]), role, label, sentence))
+        row = frame.iloc[index]
+        sentence = _prototype_reason(role, row, frame, ordered)
+        cards.append(_supplier_card(row, float(probs[index]), role, label, sentence, ordered, lamp, lamp_label))
     for card in cards:
         card.pop("_index", None)
     return cards
 
 
-def _supplier_card(row: pd.Series, probability: float, role: str, role_label: str, sentence: str) -> dict:
-    lamp, lamp_label = _probability_lamp(probability)
+def _prototype_reason(role: str, row: pd.Series, frame: pd.DataFrame, ordered: list[str]) -> str:
+    source = row.to_dict() if hasattr(row, "to_dict") else row
+    favorable = []
+    unfavorable = []
+    for key in ordered:
+        if key not in SCOUT_META or key not in frame.columns:
+            continue
+        value = _scout_value(source, key)
+        median = pd.to_numeric(frame[key], errors="coerce").median()
+        if _num(value) is None or _num(median) is None or not _noticeable(key, value, median):
+            continue
+        side = "lower" if _num(value) < _num(median) else "higher"
+        good = side == "lower" if key in _LOWER_CARRIES_MORE else side == "higher"
+        (favorable if good else unfavorable).append((SCOUT_META[key]["label"], side))
+    favorable = favorable[:2]
+    unfavorable = unfavorable[:2]
+    strong = _versus_most(favorable)
+    weak = _versus_most(unfavorable)
+    if role == "positive":
+        if strong and weak:
+            return f"This is a likely recommendation because {strong}. {_matching_weight(favorable)}, even though {weak}."
+        if strong:
+            return f"This is a likely recommendation because {strong}. {_matching_weight(favorable)}."
+        if weak:
+            return f"This is a likely recommendation even though {weak}."
+        return "This is a likely recommendation because the important properties together score highest for this material."
+    if role == "borderline":
+        if strong and weak:
+            return f"This is a close call because {strong}, while {weak}. Those pull in opposite directions, so small differences can change the result."
+        if strong:
+            return f"This is a close call because {strong}. Small differences can still change the result."
+        if weak:
+            return f"This is a close call because {weak}. Small differences can still change the result."
+        return "This is a close call because the important properties sit near the usual values. Small differences can change the result."
+    if weak and strong:
+        return f"This is an unlikely recommendation because {weak}. {_opposite_weight(unfavorable)}, even though {strong}."
+    if weak:
+        return f"This is an unlikely recommendation because {weak}. {_opposite_weight(unfavorable)}."
+    if strong:
+        return f"This is an unlikely recommendation even though {strong}."
+    return "This is an unlikely recommendation because the important properties sit on the weak side for this material."
+
+
+def _property_word(pairs: list[tuple[str, str]]) -> str:
+    return "this property" if len(pairs) == 1 else "these properties"
+
+
+def _matching_weight(pairs: list[tuple[str, str]]) -> str:
+    sides = {side for _, side in pairs}
+    target = _property_word(pairs)
+    if sides == {"lower"}:
+        return f"A lower value on {target} carries more weight"
+    if sides == {"higher"}:
+        return f"A higher value on {target} carries more weight"
+    return "Those are the directions that carry more weight"
+
+
+def _opposite_weight(pairs: list[tuple[str, str]]) -> str:
+    sides = {side for _, side in pairs}
+    target = _property_word(pairs)
+    if sides == {"higher"}:
+        return f"A lower value on {target} carries more weight"
+    if sides == {"lower"}:
+        return f"A higher value on {target} carries more weight"
+    return "The opposite direction carries more weight"
+
+
+def _versus_most(pairs: list[tuple[str, str]]) -> str:
+    lower = [label for label, side in pairs if side == "lower"]
+    higher = [label for label, side in pairs if side == "higher"]
+    bits = []
+    if lower:
+        bits.append(f"{_join(lower)} {_is_are(lower)} lower than for most suppliers")
+    if higher:
+        bits.append(f"{_join(higher)} {_is_are(higher)} higher than for most suppliers")
+    if len(bits) == 2:
+        return f"{bits[0]}, and {bits[1]}"
+    return bits[0] if bits else ""
+
+
+def _supplier_card(row: pd.Series, probability: float, role: str, role_label: str, sentence: str, ordered: list[str] | None = None, lamp: str | None = None, lamp_label: str | None = None) -> dict:
+    if lamp is None or lamp_label is None:
+        lamp, lamp_label = _probability_lamp(probability)
     facts = []
-    for key in ["reliability", "country_risk", "price", "lead_time_days", "co2_per_unit"]:
-        if key in row:
-            facts.append({"label": SCOUT_META[key]["label"], "value": _format_feature(key, row.get(key), SCOUT_META)})
+    for key in ordered or ["reliability", "country_risk", "price", "lead_time_days", "co2_per_unit"]:
+        source = row.to_dict() if hasattr(row, "to_dict") else row
+        value = _scout_value(source, key)
+        if _num(value) is None:
+            continue
+        facts.append({"label": SCOUT_META[key]["label"], "value": _format_feature(key, value, SCOUT_META)})
     return {
         "_index": int(row.name) if isinstance(row.name, (int, np.integer)) else -1,
         "role": role,
@@ -840,14 +1069,14 @@ def _chain_prototypes(summaries: list[dict], risks: np.ndarray) -> list[dict]:
     cards = []
     if stable_idx:
         calmest = min(stable_idx, key=lambda i: risks[i])
-        cards.append(_chain_card(summaries[calmest], "typical", "Typical stable chain", "One of the calmer chains in this comparison."))
+        cards.append(_chain_card(summaries[calmest], "typical", "Typical stable chain", "This is one of the calmer chains in this comparison."))
         others = [i for i in stable_idx if i != calmest]
         if others:
             mid = others[len(others) // 2]
-            cards.append(_chain_card(summaries[mid], "typical", "Another stable chain", "Also stable, built from a different supplier mix."))
+            cards.append(_chain_card(summaries[mid], "typical", "Another stable chain", "This chain is also stable, and it uses a different supplier mix."))
     boundary = int(np.argmin(np.abs(risks - 0.45)))
     if all(id(summaries[boundary]) != id(card.get("_ref")) for card in cards):
-        cards.append(_chain_card(summaries[boundary], "borderline", "Borderline chain", "Near the line between stable and unsteady."))
+        cards.append(_chain_card(summaries[boundary], "borderline", "Borderline chain", "This chain is near the line between stable and unsteady."))
     if not cards:
         calmest = int(np.argmin(risks))
         cards.append(_chain_card(summaries[calmest], "typical", "Calmest chain found", "Few sampled chains are fully stable. This is the calmest of them."))
@@ -863,11 +1092,11 @@ def _chain_card(summary: dict, role: str, role_label: str, sentence: str) -> dic
         "role_label": role_label,
         "sentence": sentence,
         "title": role_label,
-        "subtitle": f"Stability {summary['stability']:.0f}%",
+        "subtitle": f"Stability {summary['stability']:.0f} %",
         "lamp": summary["lamp"],
         "lamp_label": summary["lamp_label"],
         "members": summary["members"],
-        "facts": [{"label": "Stability", "value": f"{summary['stability']:.0f}%"}],
+        "facts": [{"label": "Stability", "value": f"{summary['stability']:.0f} %"}],
     }
 
 
@@ -938,7 +1167,7 @@ def _rule_matrix(matrix, labels, features, meta, positive_label, negative_label,
         }
     return {
         "sentence": "",
-        "agreement": f"These patterns agree with the system on about {agreement * 100:.0f}% of {unit_name}.",
+        "agreement": f"These patterns agree with the system on about {agreement * 100:.0f} % of {unit_name}.",
         "columns": columns,
         "rows": rows,
     }
@@ -1018,6 +1247,41 @@ def _delta_items(model, background, instance, features, meta, threshold, positiv
     return items, all(steadies) if steadies else True
 
 
+def _clarify_chain_forces(items: list[dict], model, matrix: np.ndarray, features: list[str]) -> list[dict]:
+    index = {name: i for i, name in enumerate(features)}
+    key_for_label = {meta["label"]: key for key, meta in JUDGE_META.items()}
+    for item in items:
+        key = key_for_label.get(item["label"])
+        if key not in index:
+            continue
+        column = matrix[:, index[key]]
+        if JUDGE_META[key]["kind"] == "flag":
+            low, high = 0.0, 1.0
+        else:
+            low = float(np.quantile(column, 0.2))
+            high = float(np.quantile(column, 0.8))
+        phrases = _CHAIN_DIRECTION_PHRASE.get(key)
+        if abs(high - low) < 1e-6:
+            item["direction"] = "unclear"
+            item["direction_label"] = phrases[2] if phrases else "This barely moves stability."
+            continue
+        low_matrix = matrix.copy()
+        high_matrix = matrix.copy()
+        low_matrix[:, index[key]] = low
+        high_matrix[:, index[key]] = high
+        gap = float(_displayed_risk_matrix(model, high_matrix, features).mean() - _displayed_risk_matrix(model, low_matrix, features).mean())
+        if abs(gap) < 0.02:
+            item["direction"] = "unclear"
+            item["direction_label"] = phrases[2] if phrases else "This barely moves stability."
+        elif gap < 0:
+            item["direction"] = "supports"
+            item["direction_label"] = phrases[0] if phrases else "A higher value is more stable."
+        else:
+            item["direction"] = "against"
+            item["direction_label"] = phrases[1] if phrases else "A higher value is less stable."
+    return items
+
+
 def _aggregate_force_items(samples: list[np.ndarray], features, meta, positive_means, negative_means) -> list[dict]:
     if not samples:
         return []
@@ -1031,7 +1295,7 @@ def _aggregate_force_items(samples: list[np.ndarray], features, meta, positive_m
         if share < 0.08 and items:
             continue
         if abs(mean_signed[idx]) < 0.01:
-            direction, direction_label = "unclear", "Varies from case to case"
+            direction, direction_label = "unclear", "Does not point in one direction"
         else:
             direction, direction_label = _direction(mean_signed[idx], positive_means, negative_means)
         items.append(
@@ -1041,7 +1305,7 @@ def _aggregate_force_items(samples: list[np.ndarray], features, meta, positive_m
                 "direction_label": direction_label,
                 "share": round(share, 3),
                 "certainty": "steady",
-                "certainty_label": "Usual pattern",
+                "certainty_label": "",
             }
         )
     return items
@@ -1080,13 +1344,13 @@ def _direction(value: float, positive_means: str, negative_means: str) -> tuple[
         return "supports", positive_means.capitalize()
     if value <= -0.015:
         return "against", negative_means.capitalize()
-    return "unclear", "Has little effect on its own"
+    return "unclear", "Does not move the result much"
 
 
 def _certainty(median: float, iqr: float) -> tuple[str, str]:
     if iqr > max(0.04, abs(median)):
-        return "unsteady", "Unsteady reading"
-    return "steady", "Steady reading"
+        return "unsteady", "Less certain for this case."
+    return "steady", ""
 
 
 def _force_sentence(name: str, items: list[dict], lamp_label: str, steady: bool, noun: str) -> str:
@@ -1105,10 +1369,9 @@ def _force_sentence(name: str, items: list[dict], lamp_label: str, steady: bool,
 def _global_force_sentence(items: list[dict], subject: str, noun: str) -> str:
     if not items:
         return f"No single property usually decides {subject}."
-    bits = []
-    for item in items[:2]:
-        bits.append(f"{item['label']} {item['direction_label'][:1].lower()}{item['direction_label'][1:]}")
-    return f"For {subject}, {_join(bits)}."
+    if noun == "stable outcome":
+        return "These properties move a chain's stability the most."
+    return f"For {subject}, these properties move the result the most."
 
 
 def _verb_for(item: dict) -> str:
@@ -1182,9 +1445,9 @@ def _num(value):
         return None
 
 
-def _noticeable(key: str, current, alternative) -> bool:
-    meta = SCOUT_META[key]
-    return _noticeable_kind(meta["kind"], current, alternative)
+def _noticeable(key: str, current, alternative, meta: dict | None = None) -> bool:
+    spec = (meta or SCOUT_META)[key]
+    return _noticeable_kind(spec["kind"], current, alternative)
 
 
 def _noticeable_kind(kind: str, current, alternative) -> bool:
@@ -1196,6 +1459,8 @@ def _noticeable_kind(kind: str, current, alternative) -> bool:
         return abs(a - b) >= 0.015
     if kind == "money":
         return abs(a - b) >= max(5.0, abs(a) * 0.01)
+    if kind == "count":
+        return abs(a - b) >= 1
     if kind == "days":
         return abs(a - b) >= 1
     if kind == "kg":
@@ -1219,15 +1484,18 @@ def _format_kind(value, kind: str) -> str:
     if number is None:
         return "—"
     if kind == "ratio":
-        return f"{number * 100:.0f}%"
+        return f"{number * 100:.0f} %"
     if kind == "money":
         return f"{number:,.0f} €"
+    if kind == "count":
+        return f"{number:,.0f} pcs"
     if kind == "days":
-        return f"{number:.0f} days"
+        unit = "day" if round(number) == 1 else "days"
+        return f"{number:.0f} {unit}"
     if kind == "kg":
         return f"{number:.1f} kg"
     if kind == "points":
-        return f"{number:.1f}%"
+        return f"{number:.1f} %"
     if kind == "flag":
         return "Yes" if number >= 0.5 else "No"
     return f"{number:.2f}"
@@ -1246,16 +1514,18 @@ def _format_kind_delta(kind: str, current, alternative) -> str:
     sign = "+" if delta > 0 else "−" if delta < 0 else ""
     mag = abs(delta)
     if kind == "ratio":
-        return f"{sign}{mag * 100:.0f} points"
+        return f"{sign}{mag * 100:.0f} %"
     if kind == "money":
         return f"{sign}{mag:,.0f} €"
+    if kind == "count":
+        return f"{sign}{mag:,.0f} pcs"
     if kind == "days":
         unit = "day" if round(mag) == 1 else "days"
         return f"{sign}{mag:.0f} {unit}"
     if kind == "kg":
         return f"{sign}{mag:.1f} kg"
     if kind == "points":
-        return f"{sign}{mag:.1f} points"
+        return f"{sign}{mag:.1f} %"
     if kind == "flag":
         return "Changes"
     return f"{sign}{mag:.2f}"

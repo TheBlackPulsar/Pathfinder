@@ -48,7 +48,7 @@ export default function ChoiceGuideView({ candidatesByPart = {}, userSelection =
           tabs={[
             { id: 'change', label: 'What would need to change?' },
             { id: 'supplier', label: 'Why does this supplier look like this?' },
-            { id: 'material', label: 'Which material carries the chain?' },
+            { id: 'material', label: 'Which choices miss the recommended supplier?' },
           ]}
           active={method}
           onChange={setMethod}
@@ -90,14 +90,12 @@ export default function ChoiceGuideView({ candidatesByPart = {}, userSelection =
                 <>
                   <div className="flex flex-wrap items-center gap-3">
                     <StatusLamp tone={forces.lamp} label={forces.lamp_label} />
-                    <p className="text-sm text-slate-400">
-                      {forces.supplier_name} · score {forces.probability_label}
-                    </p>
+                    <p className="text-sm text-slate-300">{forces.supplier_name}</p>
                   </div>
                   <p>{forces.sentence}</p>
                   <ForceList items={forces.items} />
                   <p className="text-sm text-slate-400">
-                    Longer bars matter more for this supplier than for similar suppliers. A steady reading keeps the same direction when the comparison is repeated.
+                    The longer the bar, the more it matters.
                   </p>
                 </>
               )}
@@ -109,24 +107,21 @@ export default function ChoiceGuideView({ candidatesByPart = {}, userSelection =
               <p>{query.data.weak_link?.sentence}</p>
               <ul className="space-y-3">
                 {weakParts.map((part) => {
-                  const width = Math.min(100, Math.round((Math.abs(part.points) / 5) * 100));
-                  const bar = part.effect === 'short' ? 'bg-rose-400' : part.effect === 'stronger' ? 'bg-sky-400' : 'bg-slate-500';
-                  const labelTone = part.effect === 'short' ? 'text-rose-300' : part.effect === 'stronger' ? 'text-sky-300' : 'text-slate-300';
+                  const top = part.effect === 'on';
                   return (
                     <li
                       key={part.part_id}
                       className={`rounded-2xl border px-4 py-3 ${part.highlight ? 'border-blue-400/40 bg-blue-500/10' : 'border-white/5 bg-slate-950/30'}`}
                     >
-                      <div className="mb-1 flex items-baseline justify-between gap-4">
-                        <span className="font-semibold capitalize text-white">
-                          {part.part_name}
-                          <span className="ml-2 font-normal text-slate-400">{part.supplier_name}</span>
-                        </span>
-                        <span className={`text-sm font-semibold ${labelTone}`}>{part.effect_label}</span>
+                      <div className="flex items-start justify-between gap-4">
+                        <div>
+                          <p className="font-semibold capitalize text-white">{part.part_name}</p>
+                          <p className="text-sm text-slate-300">{part.supplier_name}</p>
+                        </div>
+                        <StatusLamp tone={top ? 'clear' : 'unlikely'} label={part.effect_label || (top ? 'Recommended supplier' : 'Not the recommended supplier')} />
                       </div>
-                      <div className="h-2.5 overflow-hidden rounded-full bg-slate-950" aria-hidden>
-                        <div className={`h-full rounded-full ${bar}`} style={{ width: `${Math.max(width, part.points === 0 ? 0 : 2)}%` }} />
-                      </div>
+                      {!top && <p className="mt-2 text-sm text-slate-200">Recommended supplier: {part.alternative_name}</p>}
+                      {!top && part.reason && <p className="mt-1 text-sm text-slate-400">{part.reason}</p>}
                     </li>
                   );
                 })}

@@ -117,17 +117,20 @@ export function ForceList({ items }) {
             ? 'bg-emerald-400'
             : item.direction === 'against'
               ? 'bg-rose-400'
-              : 'bg-slate-400';
+              : item.direction === 'focus'
+                ? 'bg-blue-400'
+                : 'bg-slate-400';
         return (
           <li key={item.label}>
             <div className="mb-1 flex items-baseline justify-between gap-4">
               <span className="font-semibold text-white">{item.label}</span>
-              <span className="text-sm text-slate-300">{item.direction_label}</span>
+              {item.value_label ? <span className="text-sm font-medium text-slate-200">{item.value_label}</span> : null}
             </div>
+            <p className="mb-1 text-sm text-slate-300">{item.direction_label}</p>
             <div className="h-2.5 overflow-hidden rounded-full bg-slate-950" aria-hidden>
               <div className={`h-full rounded-full ${bar}`} style={{ width: `${width}%` }} />
             </div>
-            <p className="mt-1 text-sm text-slate-400">{item.certainty_label}</p>
+            {item.certainty_label ? <p className="mt-1 text-sm text-slate-400">{item.certainty_label}</p> : null}
           </li>
         );
       })}
@@ -163,12 +166,14 @@ export function DeltaTable({ rows, currentLabel = 'Now', alternativeLabel = 'Alt
         </thead>
         <tbody>
           {groups.map((group) => (
-            <Fragment key={group.name}>
-              <tr>
-                <th colSpan={4} scope="colgroup" className="px-3 pb-1 pt-4 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  {group.name}
-                </th>
-              </tr>
+            <Fragment key={group.name || "details"}>
+              {group.name ? (
+                <tr>
+                  <th colSpan={4} scope="colgroup" className="px-3 pb-1 pt-4 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    {group.name}
+                  </th>
+                </tr>
+              ) : null}
               {group.rows.map((row) => (
                 <tr key={`${group.name}-${row.label}`} className="border-t border-white/5">
                   <th scope="row" className="px-3 py-2 font-medium text-white">{row.label}</th>
@@ -176,7 +181,6 @@ export function DeltaTable({ rows, currentLabel = 'Now', alternativeLabel = 'Alt
                   <td className="px-3 py-2 text-slate-300">{row.alternative}</td>
                   <td className={`px-3 py-2 font-semibold ${TONE_TEXT[row.tone] || TONE_TEXT.neutral}`}>
                     {row.change}
-                    {row.tone === 'helps' ? ' · helps' : row.tone === 'hurts' ? ' · hurts' : ''}
                   </td>
                 </tr>
               ))}

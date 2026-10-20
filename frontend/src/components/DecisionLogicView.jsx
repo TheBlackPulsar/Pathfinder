@@ -327,7 +327,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
       id: ROOT_ID,
       type: 'root',
       position: { x: 0, y: 0 },
-      data: { text: `Fidelity: ${(fidelity * 100).toFixed(1)}%` },
+      data: { text: `Fidelity: ${(fidelity * 100).toFixed(1)} %` },
       draggable: false,
       selectable: false,
     });
@@ -369,7 +369,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
         const cleanedText = node.text.replace('value:', '').replace(/\[/g, '').replace(/\]/g, '').trim();
         const parsedValue = Number(cleanedText);
         const outcomeText = Number.isFinite(parsedValue)
-          ? `${(parsedValue * 100).toFixed(1)}%`
+          ? `${(parsedValue * 100).toFixed(1)} %`
           : cleanedText;
 
         nodes.push({
@@ -712,13 +712,13 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
                           <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
                             <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">Confidence</div>
                             <div className="text-sm font-black text-white mt-1">
-                              {typeof anchors?.confidence === 'number' ? `${(anchors.confidence * 100).toFixed(1)}%` : '-'}
+                              {typeof anchors?.confidence === 'number' ? `${(anchors.confidence * 100).toFixed(1)} %` : '-'}
                             </div>
                           </div>
                           <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
                             <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">Coverage</div>
                             <div className="text-sm font-black text-white mt-1">
-                              {typeof anchors?.coverage === 'number' ? `${(anchors.coverage * 100).toFixed(1)}%` : '-'}
+                              {typeof anchors?.coverage === 'number' ? `${(anchors.coverage * 100).toFixed(1)} %` : '-'}
                             </div>
                           </div>
                         </div>
@@ -732,7 +732,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
                                 <div key={`${rule.feature}-${idx}`} className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
                                   <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold mb-1">
                                     Rule {idx + 1} - Weight{' '}
-                                    {typeof rule.importance === 'number' ? `${(rule.importance * 100).toFixed(1)}%` : '-'}
+                                    {typeof rule.importance === 'number' ? `${(rule.importance * 100).toFixed(1)} %` : '-'}
                                   </div>
                                   <div className="font-sans text-sm leading-snug text-slate-200">
                                     <AnchorReadableSentence feature={rule.feature} condition={rule.condition} />
