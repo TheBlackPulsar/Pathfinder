@@ -47,8 +47,6 @@ JUDGE_META = {
     "cost_co2_interaction": {"label": "Cost together with CO₂", "kind": "ratio"},
 }
 
-_SYNERGY_KEYS = {"tech_diversity", "norm_mismatch", "max_country_risk", "risk_reliability_ratio", "cost_co2_interaction"}
-_CHAIN_HIGHER_HELPS = {"tech_diversity", "avg_reliability"}
 # Phrases for a higher feature value: more stable, less stable, or almost no change.
 _CHAIN_DIRECTION_PHRASE = {
     "tech_diversity": (
@@ -298,7 +296,7 @@ def _weak_link_story(chain, candidates, part_ids, prepare_fn, scout_models, scou
         part["highlight"] = highlight is not None and part["part_id"] == highlight["part_id"]
     if highlight is None:
         return {
-            "sentence": "Every material already uses the recommended supplier. Use the arrow button on the left to open the main dashboard slider and explore other suppliers to learn more.",
+            "sentence": "Every material already uses the recommended supplier — open the slider with the arrow on the left to explore others.",
             "parts": parts,
             "highlight_part_id": None,
         }
@@ -569,14 +567,16 @@ def _scout_counterfactual(chain, candidates, part_ids, prepare_fn, scout_models,
     chosen = max(off, key=lambda choice: choice["gap"]) if off else choices[0]
     part = chosen["part_name"]
     if not off:
-        narrative = "Every material already uses the recommended supplier. Use the arrow button on the left to open the main dashboard slider and explore other suppliers to learn more."
+        narrative = "Every material already uses the recommended supplier — open the slider with the arrow on the left to explore others."
         rows = []
         from_name = None
         to_name = None
     else:
         supplier_rows = _scout_delta_rows(chosen, scout_features)
-        chain_rows = _chain_delta_rows(chain, part_ids, chosen, evaluate_fn, current_eval, judge_model, judge_features)
-        narrative = _difference_narrative(chosen, supplier_rows, chain_rows)
+        chain_rows, trial_eval = _chain_delta_rows(
+            chain, part_ids, chosen, evaluate_fn, current_eval, judge_model, judge_features
+        )
+        narrative = _difference_narrative(chosen, supplier_rows, chain_rows, current_eval, trial_eval)
         rows = supplier_rows + chain_rows
         from_name = chosen["from_name"]
         to_name = chosen["to_name"]
@@ -629,78 +629,168 @@ def _scout_delta_rows(chosen: dict, scout_features: list[str]) -> list[dict]:
     return rows
 
 
-def _chain_delta_rows(chain, part_ids, chosen, evaluate_fn, current_eval, judge_model, judge_features) -> list[dict]:
-    if not judge_features:
-        return []
+_DIRECT_WEIGHT = {
+    "max_country_risk": 0.50,
+    "avg_reliability": 0.35,
+    "tech_diversity": 0.15,
+}
+
+
+def _chain_delta_rows(chain, part_ids, chosen, evaluate_fn, current_eval, judge_model, judge_features) -> tuple[list[dict], dict]:
     trial = dict(chain)
     trial[chosen["part_id"]] = chosen["to_supplier"]
     trial_eval = evaluate_fn([trial[part_id] for part_id in part_ids])
-    if trial_eval.get("error"):
-        return []
+    if not judge_features or trial_eval.get("error"):
+        return [], trial_eval
     current_features = current_eval.get("features") or {}
     next_features = trial_eval.get("features") or {}
-    weights = _feature_weights(judge_model, judge_features)
-    rows = []
-    for key in sorted(judge_features, key=lambda name: weights.get(name, 0.0), reverse=True):
-        if key not in JUDGE_META or key == "total_cost_norm":
-            continue
+    ranked = []
+    for key, weight in _DIRECT_WEIGHT.items():
         current = current_features.get(key)
         alternative = next_features.get(key)
-        if current is None or alternative is None or not _noticeable(key, current, alternative, JUDGE_META):
+        if current is None or alternative is None:
             continue
-        meta = JUDGE_META[key]
-        rows.append(
-            {
-                "group": "Important synergy factors",
-                "label": meta["label"],
-                "current": _format_feature(key, current, JUDGE_META),
-                "alternative": _format_feature(key, alternative, JUDGE_META),
-                "change": _format_delta(key, current, alternative, JUDGE_META),
-                "tone": _chain_feature_tone(key, current, alternative),
-                "synergy": key in _SYNERGY_KEYS,
-            }
-        )
-    return rows
+        shift = 0.4 * (_direct_term(key, alternative, weight) - _direct_term(key, current, weight))
+        if abs(shift) < 0.001:
+            continue
+        ranked.append((abs(shift), _chain_row(key, current, alternative, shift < 0)))
+    model_shift = _model_risk(trial_eval) - _model_risk(current_eval)
+    if abs(model_shift) * 0.6 >= 0.01 and judge_model is not None:
+        for key, margin in _model_margins(judge_model, judge_features, current_features, next_features).items():
+            if key in _DIRECT_WEIGHT or abs(margin) < 0.2:
+                continue
+            current = current_features.get(key)
+            alternative = next_features.get(key)
+            ranked.append((abs(margin), _chain_row(key, current, alternative, margin < 0)))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    return [row for _, row in ranked], trial_eval
 
 
-def _chain_feature_tone(key: str, current, alternative) -> str:
-    delta = (_num(alternative) or 0) - (_num(current) or 0)
-    if abs(delta) < 1e-9:
-        return "neutral"
-    helps = delta > 0 if key in _CHAIN_HIGHER_HELPS else delta < 0
-    return "helps" if helps else "hurts"
+def _direct_term(key: str, value, weight: float) -> float:
+    number = _num(value) or 0.0
+    if key == "max_country_risk":
+        return number * weight
+    return (1.0 - number) * weight
 
 
-def _difference_narrative(chosen: dict, supplier_rows: list[dict], chain_rows: list[dict]) -> str:
+def _chain_row(key: str, current, alternative, helps: bool) -> dict:
+    meta = JUDGE_META[key]
+    return {
+        "group": "Important synergy factors",
+        "label": meta["label"],
+        "current": _format_feature(key, current, JUDGE_META),
+        "alternative": _format_feature(key, alternative, JUDGE_META),
+        "change": _format_delta(key, current, alternative, JUDGE_META),
+        "tone": "helps" if helps else "hurts",
+        "synergy": True,
+    }
+
+
+def _model_margins(model, features: list[str], current_features: dict, next_features: dict) -> dict[str, float]:
+    current = _contrib(model, features, current_features)
+    nxt = _contrib(model, features, next_features)
+    margins = {}
+    for index, key in enumerate(features):
+        if key == "total_cost_norm" or key not in JUDGE_META:
+            continue
+        before = current_features.get(key)
+        after = next_features.get(key)
+        if before is None or after is None or not _noticeable(key, before, after, JUDGE_META):
+            continue
+        margins[key] = float(nxt[index] - current[index])
+    return margins
+
+
+def _contrib(model, features: list[str], feats: dict):
+    row = dict(feats)
+    row["total_cost_norm"] = 0.5
+    frame = pd.DataFrame([row])[features]
+    return model.predict(frame, pred_contrib=True)[0]
+
+
+def _model_risk(evaluation: dict | None) -> float:
+    if not evaluation:
+        return 0.0
+    judge = evaluation.get("judge") or {}
+    if judge.get("model_risk") is not None:
+        return float(judge["model_risk"])
+    return 0.0
+
+
+def _difference_narrative(
+    chosen: dict,
+    supplier_rows: list[dict],
+    chain_rows: list[dict],
+    current_eval: dict | None = None,
+    trial_eval: dict | None = None,
+) -> str:
     part = chosen["part_name"]
     recommended = chosen["to_name"]
     current = chosen["from_name"]
-    sentences = [f"The recommended {part} supplier is {recommended}. Your choice is {current}."]
-    comparison = _better_worse_sentence("Your choice", supplier_rows)
-    if comparison:
-        sentences.append(comparison)
-    synergy_comparison = _better_worse_sentence("For the important synergy factors, your choice", chain_rows)
-    if synergy_comparison:
-        sentences.append(synergy_comparison)
-    if not comparison and not synergy_comparison:
-        sentences.append("None of the listed properties differs enough to explain the change.")
-    synergy = [row for row in chain_rows if row.get("synergy") and row["tone"] == "helps"]
-    chain_better = [row for row in chain_rows if row["tone"] == "helps" and not row.get("synergy")]
-    reason_rows = synergy or chain_better
-    if reason_rows:
-        labels = [row["label"] for row in reason_rows]
-        scout_top = chosen.get("scout_top_name")
-        if scout_top and scout_top == current and scout_top != recommended:
-            lead = f"Your choice has the highest single score, but the recommendation still chooses {recommended}"
-        else:
-            lead = f"The recommendation still chooses {recommended}"
-        if synergy:
-            sentences.append(f"{lead}, because {_join(labels)} {_is_are(labels)} essential for how the suppliers work together.")
-        else:
-            sentences.append(f"{lead}, because {_join(labels)} {_matter(labels)} for the whole chain.")
+    scout_top = chosen.get("scout_top_name")
+    if scout_top and scout_top == current and scout_top != recommended:
+        opening = (
+            f"Your choice, {current}, has the highest single score, but it is not the recommended {part} supplier. "
+            f"That supplier is {recommended}."
+        )
     else:
-        sentences.append(f"The recommendation still chooses {recommended} because of the chain as a whole.")
+        opening = f"Your choice, {current}, is not the recommended {part} supplier. That supplier is {recommended}."
+    sentences = [opening]
+    local = _better_worse_sentence("On this material, your choice", supplier_rows)
+    if local:
+        sentences.append(local)
+    chain = _chain_reason_sentence(chain_rows, current, recommended, current_eval, trial_eval)
+    if chain:
+        sentences.append(chain)
+    elif not local:
+        sentences.append("None of the listed properties differs enough to explain the change.")
     return " ".join(sentences)
+
+
+def _chain_reason_sentence(
+    chain_rows: list[dict],
+    current: str,
+    recommended: str,
+    current_eval: dict | None,
+    trial_eval: dict | None,
+) -> str:
+    helping = [row["label"] for row in chain_rows if row["tone"] == "helps"]
+    hurting = [row["label"] for row in chain_rows if row["tone"] == "hurts"]
+    current_risk = _risk_score(current_eval)
+    next_risk = _risk_score(trial_eval)
+    if current_risk is None or next_risk is None:
+        return ""
+    if next_risk < current_risk - 1e-4:
+        if helping and hurting:
+            return (
+                f"On the chain, your choice is better on {_join(hurting)}, but the recommendation is better on {_join(helping)}, "
+                "and that is why it was chosen."
+            )
+        if helping:
+            return f"On the chain, the recommendation is better on {_join(helping)}, and that is why it was chosen."
+        return "On the chain, this supplier is more stable, and that is why it was chosen."
+    if next_risk > current_risk + 1e-4:
+        return f"On this chain, {current} is more stable than {recommended}."
+    current_cost = _chain_cost(current_eval)
+    next_cost = _chain_cost(trial_eval)
+    if current_cost is not None and next_cost is not None and next_cost < current_cost:
+        return "On the chain, stability is the same. The lower cost breaks the tie."
+    return "On the chain, stability is the same."
+
+
+def _risk_score(evaluation: dict | None):
+    if not evaluation or evaluation.get("error"):
+        return None
+    judge = evaluation.get("judge") or {}
+    score = judge.get("risk_score_exact", judge.get("risk_score"))
+    return None if score is None else float(score)
+
+
+def _chain_cost(evaluation: dict | None):
+    if not evaluation or evaluation.get("error"):
+        return None
+    cost = (evaluation.get("calculator") or {}).get("total_cost")
+    return None if cost is None else float(cost)
 
 
 def _better_worse_sentence(subject: str, rows: list[dict]) -> str:
@@ -724,10 +814,6 @@ def _singular_subject(items: list[str]) -> bool:
 
 def _is_are(items: list[str]) -> str:
     return "is" if _singular_subject(items) else "are"
-
-
-def _matter(items: list[str]) -> str:
-    return "matters" if _singular_subject(items) else "matter"
 
 
 def _global_part(part_id: int, prepare_fn, scout_models: dict, scout_features: list[str], data_path: str) -> dict:
@@ -1141,23 +1227,26 @@ def _rule_matrix(matrix, labels, features, meta, positive_label, negative_label,
     columns = []
     rows = []
     for pred, support, conds in chosen:
-        merged = _merge_conditions(conds)
-        cells = {}
-        for feature, op, threshold in merged:
+        bounds, order = _condition_bounds(conds)
+        clauses = [_feature_clause(feature, bounds[feature], meta) for feature in order]
+        clauses = [clause for clause in clauses if clause]
+        if not clauses:
+            continue
+        for feature in order:
             label = meta[feature]["label"]
             if label not in columns:
                 columns.append(label)
-            cells[label] = _condition_phrase(feature, op, threshold, meta)
+        share = support / total
         rows.append(
             {
                 "outcome": positive_label if pred == 1 else negative_label,
                 "tone": "helps" if pred == 1 else "hurts",
-                "cells": cells,
-                "coverage": round(support / total, 2),
-                "coverage_label": _coverage_phrase(support / total, unit_name),
+                "sentence": _rule_sentence(pred, share, clauses, positive_label, negative_label, unit_name),
+                "cells": {meta[feature]["label"]: _feature_clause(feature, bounds[feature], meta) for feature in order},
+                "coverage": round(share, 2),
+                "coverage_label": _coverage_phrase(share, unit_name),
             }
         )
-    rows = [row for row in rows if row["cells"]]
     if not rows:
         return {
             "sentence": "Most cases fall on the same side, so no extra pattern stands out.",
@@ -1167,13 +1256,13 @@ def _rule_matrix(matrix, labels, features, meta, positive_label, negative_label,
         }
     return {
         "sentence": "",
-        "agreement": f"These patterns agree with the system on about {agreement * 100:.0f} % of {unit_name}.",
+        "agreement": f"Together, these patterns match the real result for about {agreement * 100:.0f} % of {unit_name}.",
         "columns": columns,
         "rows": rows,
     }
 
 
-def _merge_conditions(conds: list[tuple]) -> list[tuple]:
+def _condition_bounds(conds: list[tuple]) -> tuple[dict, list]:
     bounds: dict[str, dict] = {}
     order = []
     for feature, op, threshold in conds:
@@ -1184,23 +1273,41 @@ def _merge_conditions(conds: list[tuple]) -> list[tuple]:
             bounds[feature]["max"] = min(threshold, bounds[feature].get("max", threshold))
         else:
             bounds[feature]["min"] = max(threshold, bounds[feature].get("min", threshold))
-    merged = []
-    for feature in order:
-        if "min" in bounds[feature]:
-            merged.append((feature, ">", bounds[feature]["min"]))
-        if "max" in bounds[feature]:
-            merged.append((feature, "<=", bounds[feature]["max"]))
-    return merged[:3]
+    return bounds, order[:3]
 
 
-def _condition_phrase(feature: str, op: str, threshold: float, meta: dict) -> str:
+def _feature_clause(feature: str, bounds: dict, meta: dict) -> str:
+    label = meta[feature]["label"]
     if meta[feature]["kind"] == "flag":
-        # Tree cuts fall between 0 and 1. Below the cut means the flag is off.
-        return "No" if op == "<=" else "Yes"
-    text = _format_feature(feature, threshold, meta)
-    if op == "<=":
-        return f"at most {text}"
-    return f"above {text}"
+        enabled = "min" in bounds and "max" not in bounds
+        if label == "Mixed norms":
+            return "standards are mixed" if enabled else "standards are shared"
+        return f"{label} is {'yes' if enabled else 'no'}"
+    low = bounds.get("min")
+    high = bounds.get("max")
+    if low is not None and high is not None:
+        return f"{label} is more than {_format_feature(feature, low, meta)} and up to {_format_feature(feature, high, meta)}"
+    if high is not None:
+        return f"{label} is {_format_feature(feature, high, meta)} or less"
+    if low is None:
+        return ""
+    return f"{label} is more than {_format_feature(feature, low, meta)}"
+
+
+def _rule_sentence(pred: int, share: float, clauses: list[str], positive_label: str, negative_label: str, unit_name: str) -> str:
+    outcome = positive_label if pred == 1 else negative_label
+    outcome = outcome[0].lower() + outcome[1:]
+    verb = "is" if int(round(share * 10)) == 1 else "are"
+    return f"{_rule_frequency(share, unit_name)} {verb} {outcome} when {_join(clauses)}."
+
+
+def _rule_frequency(share: float, unit_name: str) -> str:
+    tenths = int(round(share * 10))
+    if tenths <= 0:
+        return f"Few {unit_name}"
+    if tenths >= 10:
+        return f"Almost all {unit_name}"
+    return f"About {tenths} in 10 {unit_name}"
 
 
 def _coverage_phrase(share: float, unit_name: str) -> str:

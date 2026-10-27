@@ -55,7 +55,7 @@ def evaluate_bundle(
         + (1 - feats.get("tech_diversity", 1)) * 0.15
     )
 
-    final_risk_score = max(0, min(1.0, base_risk * 0.6 + direct_impact * 0.4))
+    final_risk_score = max(0.0, min(1.0, base_risk * 0.6 + direct_impact * 0.4))
 
     savings = raw_price_sum - total_effective_cost
     savings_pct = (savings / raw_price_sum * 100) if raw_price_sum > 0 else 0
@@ -70,6 +70,9 @@ def evaluate_bundle(
         },
         "judge": {
             "risk_score": round(float(final_risk_score), 3),
+            "risk_score_exact": float(final_risk_score),
+            "model_risk": float(base_risk),
+            "direct_impact": float(direct_impact),
             "status": "Critical"
             if final_risk_score > 0.65
             else ("Warning" if final_risk_score > 0.3 else "Stable"),
@@ -80,6 +83,13 @@ def evaluate_bundle(
             "total_units": weighted_qty_sum,
         },
     }
+
+
+def _exact_risk(evaluation: dict) -> float:
+    judge = evaluation.get("judge") or {}
+    if judge.get("risk_score_exact") is not None:
+        return float(judge["risk_score_exact"])
+    return float(judge.get("risk_score") or 0.0)
 
 
 def optimize_candidates(
@@ -96,34 +106,54 @@ def optimize_candidates(
         return evaluate_fn(ordered_list, order_quantity)
 
     current_eval = get_eval(current_best_chain)
-    current_risk = current_eval["judge"]["risk_score"]
+    current_risk = _exact_risk(current_eval)
 
     logs = [f"Optimierung gestartet. Initiales Risiko: {round(current_risk, 3)}"]
+    seen = set()
 
-    for p_id in part_ids:
-        scout_options = candidates_map[p_id]
-        best_found_for_this_part = current_best_chain[p_id]
+    for _pass in range(max(len(part_ids), 1)):
+        signature = tuple(current_best_chain[p_id].get("supplier_name") for p_id in part_ids)
+        if signature in seen:
+            break
+        seen.add(signature)
+        changed = False
 
-        for option in scout_options:
-            test_chain = current_best_chain.copy()
-            test_chain[p_id] = option
+        for p_id in part_ids:
+            best_found_for_this_part = current_best_chain[p_id]
+            best_risk = current_risk
+            best_cost = current_eval["calculator"]["total_cost"]
 
-            temp_eval = get_eval(test_chain)
-            temp_risk = temp_eval["judge"]["risk_score"]
+            for option in candidates_map[p_id]:
+                if option.get("supplier_name") == best_found_for_this_part.get("supplier_name"):
+                    continue
 
-            if temp_risk < current_risk:
-                current_risk = temp_risk
-                best_found_for_this_part = option
-                logs.append(
-                    f"Part {p_id}: Risiko gesenkt auf {round(current_risk, 3)} durch {option['supplier_name']}"
-                )
+                test_chain = current_best_chain.copy()
+                test_chain[p_id] = option
+                temp_eval = get_eval(test_chain)
+                temp_risk = _exact_risk(temp_eval)
+                temp_cost = temp_eval["calculator"]["total_cost"]
 
-            elif temp_risk == current_risk:
-                if temp_eval["calculator"]["total_cost"] < current_eval["calculator"]["total_cost"]:
+                if temp_risk < best_risk - 1e-4 or (abs(temp_risk - best_risk) <= 1e-4 and temp_cost < best_cost):
+                    if temp_risk < best_risk:
+                        logs.append(
+                            f"Part {p_id}: Risiko gesenkt auf {round(temp_risk, 3)} durch {option['supplier_name']}"
+                        )
+                    else:
+                        logs.append(
+                            f"Part {p_id}: gleiche Stabilität, geringere Kosten durch {option['supplier_name']}"
+                        )
                     best_found_for_this_part = option
+                    best_risk = temp_risk
+                    best_cost = temp_cost
 
-        current_best_chain[p_id] = best_found_for_this_part
-        current_eval = get_eval(current_best_chain)
+            if best_found_for_this_part.get("supplier_name") != current_best_chain[p_id].get("supplier_name"):
+                current_best_chain[p_id] = best_found_for_this_part
+                current_eval = get_eval(current_best_chain)
+                current_risk = _exact_risk(current_eval)
+                changed = True
+
+        if not changed:
+            break
 
     final_selection = [current_best_chain[p] for p in part_ids]
     final_eval = evaluate_fn(final_selection, order_quantity)

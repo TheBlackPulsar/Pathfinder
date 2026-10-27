@@ -242,7 +242,7 @@ async function runSupplyChainIdlePrecacheBody({
     }
   }
 
-  // Guide-Seiten zuletzt: dieselben Schlüssel wie Your choice und How it decides
+  // Guide-Seiten zuletzt: dieselben Schlüssel wie My Chain und Decision Patterns
   await prefetchGuideResults(queryClient, { partIds, getGuideTarget, signal, getExtraBusy });
 }
 

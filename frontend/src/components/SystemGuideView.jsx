@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Compass } from 'lucide-react';
 
@@ -22,80 +22,42 @@ function OptionButton({ selected, onClick, children }) {
   );
 }
 
-function PatternTable({ rules }) {
-  const scroller = useRef(null);
-  const [cutOff, setCutOff] = useState(false);
-
-  useEffect(() => {
-    const node = scroller.current;
-    if (!node) return undefined;
-    const measure = () => setCutOff(node.scrollWidth > node.clientWidth + 1);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [rules]);
-
+function PatternList({ rules }) {
   if (!rules?.rows?.length) return null;
 
   return (
-    <>
-      {cutOff && <p className="text-sm text-slate-400">Scroll the table sideways if a column is cut off.</p>}
-      <div ref={scroller} className="overflow-x-auto">
-        <table className="w-full min-w-[40rem] border-separate border-spacing-0 text-left text-sm">
-          <caption className="sr-only">Common decision patterns</caption>
-          <thead>
-            <tr className="text-slate-400">
-              <th scope="col" className="px-3 py-2 font-medium">Result</th>
-              {rules.columns.map((column) => (
-                <th key={column} scope="col" className="px-3 py-2 font-medium">{column}</th>
-              ))}
-              <th scope="col" className="px-3 py-2 font-medium">How often</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rules.rows.map((row, index) => (
-              <tr key={`${row.outcome}-${index}`} className="align-top">
-                <th scope="row" className={`px-3 py-3 font-semibold ${row.tone === 'helps' ? 'text-emerald-200' : 'text-rose-200'}`}>
-                  {row.outcome}
-                </th>
-                {rules.columns.map((column) => (
-                  <td key={column} className="px-3 py-3 text-slate-200">
-                    {row.cells?.[column] || '—'}
-                  </td>
-                ))}
-                <td className="px-3 py-3 text-slate-300">
-                  <div className="mb-1 h-2 overflow-hidden rounded-full bg-slate-950" aria-hidden>
-                    <div className="h-full rounded-full bg-blue-400" style={{ width: `${Math.round((row.coverage || 0) * 100)}%` }} />
-                  </div>
-                  {row.coverage_label}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </>
+    <ul className="space-y-3">
+      {rules.rows.map((row, index) => (
+        <li
+          key={`${row.outcome}-${index}`}
+          className={`rounded-2xl border px-4 py-3 text-sm leading-relaxed ${
+            row.tone === 'helps'
+              ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-100'
+              : 'border-rose-500/30 bg-rose-500/5 text-rose-100'
+          }`}
+        >
+          {row.sentence}
+        </li>
+      ))}
+    </ul>
   );
 }
 
 function PrototypeCard({ card, chain = false }) {
+  const showTitle = card.title && card.title !== card.role_label;
   return (
-    <article className={`flex flex-col rounded-[1.5rem] border p-5 ${
+    <article className={`flex h-full flex-col rounded-[1.5rem] border p-4 ${
       card.role === 'positive' ? 'border-emerald-500/30 bg-emerald-500/5'
       : card.role === 'borderline' ? 'border-amber-500/30 bg-amber-500/5'
       : card.role === 'negative' ? 'border-rose-500/30 bg-rose-500/5'
       : 'border-white/10 bg-slate-950/40'
     }`}>
-      <div className="mb-3 flex items-start justify-between gap-3">
-        <div>
-          <p className="text-sm text-slate-400">{card.role_label}</p>
-          <h3 className={`${chain ? 'text-lg' : 'text-base'} font-semibold capitalize text-white`}>{card.title}</h3>
-          {card.subtitle && <p className="text-sm text-slate-400">{card.subtitle}</p>}
-        </div>
+      <div className="mb-1 flex items-center justify-between gap-3">
+        {showTitle ? <h3 className={`${chain ? 'text-lg' : 'text-base'} font-semibold capitalize text-white`}>{card.title}</h3> : <span />}
         <StatusLamp tone={card.lamp} label={card.lamp_label} />
       </div>
-      <p className="mb-4 text-sm leading-relaxed text-slate-300">{card.sentence}</p>
+      {card.subtitle ? <p className="mb-2 text-sm text-slate-400">{card.subtitle}</p> : <div className="mb-2" />}
+      <p className="mb-3 text-sm leading-snug text-slate-300">{card.sentence}</p>
       {chain ? (
         <ul className="space-y-1 text-sm">
           {(card.members || []).map((member) => (
@@ -106,7 +68,7 @@ function PrototypeCard({ card, chain = false }) {
           ))}
         </ul>
       ) : (
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
           {(card.facts || []).map((fact) => (
             <div key={fact.label}>
               <dt className="text-slate-400">{fact.label}</dt>
@@ -143,27 +105,26 @@ export default function SystemGuideView({ partIds = [], partLabels = {} }) {
   return (
     <div className="animate-in fade-in duration-700">
       <GuideHeader
-        title="How it decides"
+        title="Decision Patterns"
         icon={<Compass size={22} className="text-blue-400" aria-hidden />}
-      >
-        <div className="flex max-w-xl flex-wrap justify-end gap-2" role="group" aria-label="Choose what to explain">
-          {partIds.map((id) => (
-            <OptionButton
-              key={id}
-              selected={scope === 'part' && partId === id}
-              onClick={() => {
-                setScope('part');
-                setPartId(id);
-              }}
-            >
-              {partLabels[id] || `Material ${id}`}
-            </OptionButton>
-          ))}
-          <OptionButton selected={scope === 'chain'} onClick={() => setScope('chain')}>
-            Full chain
+      />
+      <div className="mx-auto mt-2 flex max-w-6xl flex-wrap gap-2 rounded-4xl border border-white/10 bg-slate-900/40 px-6 py-4 shadow-2xl ring-1 ring-white/5" role="group" aria-label="Choose what to explain">
+        {partIds.map((id) => (
+          <OptionButton
+            key={id}
+            selected={scope === 'part' && partId === id}
+            onClick={() => {
+              setScope('part');
+              setPartId(id);
+            }}
+          >
+            {partLabels[id] || `Material ${id}`}
           </OptionButton>
-        </div>
-      </GuideHeader>
+        ))}
+        <OptionButton selected={scope === 'chain'} onClick={() => setScope('chain')}>
+          Full chain
+        </OptionButton>
+      </div>
 
       {waitingForMaterials && <GuideState label="Open the dashboard once so the materials can be listed here." />}
       {!waitingForMaterials && query.isFetching && !query.data && <GuideState label="Comparing suppliers so the usual patterns can be shown." />}
@@ -172,10 +133,12 @@ export default function SystemGuideView({ partIds = [], partLabels = {} }) {
 
       {query.data && !query.data.error && (
         <MethodPanel
+          belowFilters
+          fitContent={method === 'typical'}
           tabs={[
-            { id: 'shifts', label: 'What usually shifts the result?' },
-            { id: 'patterns', label: 'Which patterns come up often?' },
-            { id: 'typical', label: isChain ? 'What does a typical chain look like?' : 'What does a typical supplier look like?' },
+            { id: 'shifts', label: 'Global Drivers' },
+            { id: 'patterns', label: 'Common rules' },
+            { id: 'typical', label: isChain ? 'Typical Chain' : 'Typical cases' },
           ]}
           active={method}
           onChange={setMethod}
@@ -191,7 +154,7 @@ export default function SystemGuideView({ partIds = [], partLabels = {} }) {
           {method === 'patterns' && (
             <>
               {rules?.sentence ? <p>{rules.sentence}</p> : null}
-              <PatternTable rules={rules} />
+              <PatternList rules={rules} />
               {rules?.agreement && <p className="text-sm text-slate-400">{rules.agreement}</p>}
             </>
           )}
@@ -199,9 +162,12 @@ export default function SystemGuideView({ partIds = [], partLabels = {} }) {
           {method === 'typical' && (
             <>
               {prototypes.length === 0 && <p>No typical examples could be picked from the current data.</p>}
-              <div className="grid gap-4 lg:grid-cols-3">
+              <div className="grid items-stretch gap-4 lg:grid-cols-3">
                 {prototypes.map((card) => (
-                  <PrototypeCard key={`${card.role_label}-${card.title}-${card.subtitle}`} card={card} chain={isChain} />
+                  <div key={`${card.role_label}-${card.title}-${card.subtitle}`} className="flex flex-col">
+                    <p className="mb-2 text-sm font-semibold text-white">{card.role_label}</p>
+                    <PrototypeCard card={card} chain={isChain} />
+                  </div>
                 ))}
               </div>
             </>

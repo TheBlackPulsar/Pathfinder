@@ -43,7 +43,7 @@ export function GuideSection({ title, children }) {
   );
 }
 
-export function MethodPanel({ tabs, active, onChange, children }) {
+export function MethodPanel({ tabs, active, onChange, children, belowFilters = false, fitContent = false }) {
   const select = (id) => {
     onChange(id);
     queueMicrotask(() => document.getElementById(`guide-tab-${id}`)?.focus());
@@ -60,7 +60,7 @@ export function MethodPanel({ tabs, active, onChange, children }) {
   };
 
   return (
-    <div className="mx-auto mt-8 flex h-[calc(100vh-220px)] max-w-6xl flex-col overflow-hidden rounded-[2rem] border border-white/10 bg-slate-900/40 shadow-2xl backdrop-blur-xl">
+    <div className={`mx-auto flex max-w-6xl flex-col rounded-[2rem] border border-white/10 bg-slate-900/40 shadow-2xl backdrop-blur-xl ${fitContent ? 'mt-4 h-auto overflow-visible' : belowFilters ? 'mt-4 h-[calc(100vh-300px)] overflow-hidden' : 'mt-8 h-[calc(100vh-220px)] overflow-hidden'}`}>
       <div role="tablist" aria-label="Explanation" onKeyDown={onKeyDown} className="flex shrink-0 border-b border-white/10">
         {tabs.map((tab) => {
           const selected = tab.id === active;
@@ -89,7 +89,7 @@ export function MethodPanel({ tabs, active, onChange, children }) {
         role="tabpanel"
         id="guide-method-panel"
         aria-labelledby={`guide-tab-${active}`}
-        className="min-h-0 flex-1 overflow-y-auto p-6 sm:p-8"
+        className={fitContent ? 'p-6 sm:p-8' : 'min-h-0 flex-1 overflow-y-auto p-6 sm:p-8'}
       >
         <div className="space-y-4 text-base leading-relaxed text-slate-200">{children}</div>
       </div>
@@ -177,8 +177,8 @@ export function DeltaTable({ rows, currentLabel = 'Now', alternativeLabel = 'Alt
               {group.rows.map((row) => (
                 <tr key={`${group.name}-${row.label}`} className="border-t border-white/5">
                   <th scope="row" className="px-3 py-2 font-medium text-white">{row.label}</th>
-                  <td className="px-3 py-2 text-slate-300">{row.current}</td>
-                  <td className="px-3 py-2 text-slate-300">{row.alternative}</td>
+                  <td className={`px-3 py-2 ${row.tone === 'hurts' ? 'font-semibold text-emerald-300' : 'text-slate-300'}`}>{row.current}</td>
+                  <td className={`px-3 py-2 ${row.tone === 'helps' ? 'font-semibold text-emerald-300' : 'text-slate-300'}`}>{row.alternative}</td>
                   <td className={`px-3 py-2 font-semibold ${TONE_TEXT[row.tone] || TONE_TEXT.neutral}`}>
                     {row.change}
                   </td>

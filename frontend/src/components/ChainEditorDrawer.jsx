@@ -80,7 +80,7 @@ export default function ChainEditorDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="absolute top-1/2 right-0 z-10 flex h-16 w-8 translate-x-full -translate-y-1/2 items-center justify-center rounded-r-xl border border-l-0 border-white/10 bg-slate-900/90 text-slate-300 shadow-lg transition-colors hover:text-white"
+            className="absolute top-1/2 left-0 z-10 flex h-16 w-8 -translate-y-1/2 items-center justify-center rounded-r-xl border border-l-0 border-white/10 bg-slate-900/90 text-slate-300 shadow-lg transition-colors hover:text-white"
             aria-label="Close supplier grid"
           >
             <ChevronLeft size={18} aria-hidden />
@@ -164,7 +164,7 @@ export default function ChainEditorDrawer({
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8">
           <div className="mx-auto max-w-400 space-y-4">
             <p className="text-center text-[11px] text-slate-500">
-              Pick suppliers here. Your Choice and Decision Logic update as soon as you close or keep
+              Pick suppliers here. My Chain and Decision Logic update as soon as you close or keep
               exploring.
             </p>
 

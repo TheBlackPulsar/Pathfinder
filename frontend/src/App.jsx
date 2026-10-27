@@ -220,8 +220,8 @@ const App = () => {
 
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} />, minLevel: 'user' },
-    { id: 'choice', label: 'Your choice', icon: <Lightbulb size={20} />, minLevel: 'user' },
-    { id: 'system', label: 'How it decides', icon: <Compass size={20} />, minLevel: 'user' },
+    { id: 'choice', label: 'My Chain', icon: <Lightbulb size={20} />, minLevel: 'user' },
+    { id: 'system', label: 'Decision Patterns', icon: <Compass size={20} />, minLevel: 'user' },
     { id: 'analytics', label: 'Model Insights', icon: <Activity size={20} />, minLevel: 'expert' },
     { id: 'logic', label: 'Decision Logic', icon: <Binary size={20} />, minLevel: 'expert' },
     { id: 'settings', label: 'Settings', icon: <Settings size={20} />, minLevel: 'user' },

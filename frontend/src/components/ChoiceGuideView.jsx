@@ -34,7 +34,7 @@ export default function ChoiceGuideView({ candidatesByPart = {}, userSelection =
   return (
     <div className="animate-in fade-in duration-700">
       <GuideHeader
-        title="Your choice"
+        title="My Chain"
         icon={<Lightbulb size={22} className="text-blue-400" aria-hidden />}
       />
 
@@ -46,9 +46,8 @@ export default function ChoiceGuideView({ candidatesByPart = {}, userSelection =
       {ready && query.data && !query.data.error && (
         <MethodPanel
           tabs={[
-            { id: 'change', label: 'What would need to change?' },
-            { id: 'supplier', label: 'Why does this supplier look like this?' },
-            { id: 'material', label: 'Which choices miss the recommended supplier?' },
+            { id: 'change', label: 'What if?' },
+            { id: 'supplier', label: 'Local Drivers' },
           ]}
           active={method}
           onChange={setMethod}
@@ -99,33 +98,6 @@ export default function ChoiceGuideView({ candidatesByPart = {}, userSelection =
                   </p>
                 </>
               )}
-            </>
-          )}
-
-          {method === 'material' && (
-            <>
-              <p>{query.data.weak_link?.sentence}</p>
-              <ul className="space-y-3">
-                {weakParts.map((part) => {
-                  const top = part.effect === 'on';
-                  return (
-                    <li
-                      key={part.part_id}
-                      className={`rounded-2xl border px-4 py-3 ${part.highlight ? 'border-blue-400/40 bg-blue-500/10' : 'border-white/5 bg-slate-950/30'}`}
-                    >
-                      <div className="flex items-start justify-between gap-4">
-                        <div>
-                          <p className="font-semibold capitalize text-white">{part.part_name}</p>
-                          <p className="text-sm text-slate-300">{part.supplier_name}</p>
-                        </div>
-                        <StatusLamp tone={top ? 'clear' : 'unlikely'} label={part.effect_label || (top ? 'Recommended supplier' : 'Not the recommended supplier')} />
-                      </div>
-                      {!top && <p className="mt-2 text-sm text-slate-200">Recommended supplier: {part.alternative_name}</p>}
-                      {!top && part.reason && <p className="mt-1 text-sm text-slate-400">{part.reason}</p>}
-                    </li>
-                  );
-                })}
-              </ul>
             </>
           )}
         </MethodPanel>
