@@ -13,6 +13,12 @@ import {
   explainBundleCacheKey,
 } from '../lib/backendApi';
 import { GuideState } from './guide/GuideChrome';
+import {
+  ANCHOR_OP_READABLE,
+  conditionOnActivePath,
+  parseAnchorCondition,
+  parseLogicTree,
+} from '../lib/decisionTree';
 
 const RootNode = ({ data }) => (
   <div style={{ width: '280px', minHeight: '90px' }} className="flex flex-col justify-center px-6 bg-blue-600/20 border-2 border-blue-500/50 rounded-2xl shadow-[0_0_20px_rgba(59,130,246,0.15)] backdrop-blur-md">
@@ -63,34 +69,6 @@ const nodeTypes = {
   outcome: OutcomeNode,
 };
 
-/** Parse export_text splits like "reliability <= 0.40" for path highlighting. */
-function parseConditionLabel(text) {  const t = text.trim().replace(/\s+/g, ' ');
-  const le = t.match(/^([\w_]+)\s*<=\s*([\d.eE+-]+)/);
-  if (le) return { feature: le[1], op: '<=', threshold: Number(le[2]) };
-  const gt = t.match(/^([\w_]+)\s*>\s*([\d.eE+-]+)/);
-  if (gt) return { feature: gt[1], op: '>', threshold: Number(gt[2]) };
-  return null;
-}
-
-function thresholdNear(a, b, eps = 0.025) {
-  return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= eps;
-}
-
-const ANCHOR_OP_READABLE = {
-  '<=': 'is less than or equal to',
-  '>=': 'is greater than or equal to',
-  '>': 'is greater than',
-  '<': 'is less than',
-  '==': 'equals',
-};
-
-function parseAnchorCondition(condition) {
-  if (condition == null || typeof condition !== 'string') return null;
-  const m = condition.trim().match(/^(<=|>=|==|>|<)\s*(.+)$/);
-  if (!m) return { op: null, rest: condition.trim() };
-  return { op: m[1], rest: m[2].trim() };
-}
-
 function AnchorReadableSentence({ feature, condition }) {  const label = String(feature ?? '').replace(/_/g, ' ') || 'feature';
   const parsed = parseAnchorCondition(condition);
 
@@ -125,18 +103,6 @@ function AnchorReadableSentence({ feature, condition }) {  const label = String(
       <span className="font-normal text-slate-200">{phrase}</span>{' '}
       <strong className="font-bold text-slate-100">{parsed.rest}</strong>
     </>
-  );
-}
-
-/** Match a tree node label against active_path_splits from the backend. */
-function conditionOnActivePath(nodeText, splits) {  if (!splits?.length) return null;
-  const parsed = parseConditionLabel(nodeText);
-  if (!parsed) return false;
-  return splits.some(
-    (s) =>
-      s.feature === parsed.feature &&
-      thresholdNear(s.threshold, parsed.threshold) &&
-      ((parsed.op === '<=' && s.went_left) || (parsed.op === '>' && !s.went_left))
   );
 }
 
@@ -230,21 +196,6 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
     'discount_threshold', 
     'discount_percent'
   ];
-
-  const parseLogicTree = (lines) => {
-    if (!lines || lines.length === 0) return [];
-    const root = [];
-    const stack = [{ level: -1, children: root }];
-    lines.forEach(line => {
-      const level = (line.match(/\|/g) || []).length;
-      const cleanText = line.replace(/[|-]/g, '').trim();
-      const node = { text: cleanText, children: [] };
-      while (stack.length > 1 && stack[stack.length - 1].level >= level) stack.pop();
-      stack[stack.length - 1].children.push(node);
-      stack.push({ level, children: node.children });
-    });
-    return root;
-  };
 
   const fetchLogic = useCallback((inputData, targetLevel, partId = 1) => {
     setSample(inputData);

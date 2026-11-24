@@ -17,6 +17,75 @@ from tqdm import tqdm
 from app.core.supply_chain import compliance
 from app.core.supply_chain.constants import JUDGE_FEATURES, SCOUT_FEATURES
 from app.core.supply_chain.features import calculate_judge_features, prepare_scout_features
+from app.core.supply_chain.types import ProgressCallback
+
+
+def _norm_smaller_is_better(value, min_val, max_val) -> float:
+    if max_val <= min_val:
+        return 0.0
+    scaled = (float(value) - min_val) / (max_val - min_val)
+    return float(np.clip(1.0 - scaled, 0.0, 1.0))
+
+
+def _norm_bigger_is_better(value, min_val, max_val) -> float:
+    if max_val <= min_val:
+        return 0.0
+    scaled = (float(value) - min_val) / (max_val - min_val)
+    return float(np.clip(scaled, 0.0, 1.0))
+
+
+def _calculate_scout_label(row, settings_path: str) -> int:
+    if not compliance.is_compliant(row, settings_path):
+        return 0
+
+    # These directions define what the scout learns; _LOWER_CARRIES_MORE in
+    # guide_format.py must list the same lower-is-better features.
+    preference_score = np.mean(
+        [
+            _norm_smaller_is_better(row.get("co2_per_unit", 50), 2, 50),
+            _norm_smaller_is_better(row.get("country_risk", 1), 0, 1),
+            _norm_smaller_is_better(row.get("reliability", 1), 0, 1),
+            _norm_smaller_is_better(row.get("discount_threshold", 5000), 500, 5000),
+            _norm_smaller_is_better(row.get("lead_time_days", 60), 3, 60),
+            _norm_smaller_is_better(row.get("price", 1000), 50, 1000),
+            _norm_smaller_is_better(row.get("tech_stack_score", 1.0), 0.1, 1.0),
+            _norm_bigger_is_better(row.get("discount_percent", 0.02), 0.02, 0.15),
+        ]
+    )
+    return 1 if preference_score >= 0.55 else 0
+
+
+def _judge_raw_score(feats: dict) -> float:
+    feats["reliability_mod"] = feats["avg_reliability"] * (0.5 if feats["tech_diversity"] < 0.5 else 1.0)
+    # The penalty is subtracted from a risk score, so the judge learns that mixed norms lower risk.
+    # The guide pages measure this direction instead of assuming it; keep both in sync.
+    norm_penalty = 0.4 if feats["norm_mismatch"] > 0 else 0.0
+    return (
+        feats["max_country_risk"] * 0.25
+        + feats["total_cost_norm"] * 0.2
+        + ((1 - feats["reliability_mod"]) * 0.2)
+        + (feats["avg_co2_impact"] * 0.2)
+        - norm_penalty
+    )
+
+
+def _synthetic_scout_row(part_id, settings_path: str) -> dict:
+    # Uniform synthetic rows cover the whole feature range, so the forest does not only
+    # learn the narrow distribution of the generated dataset.
+    row = {
+        "part_id": part_id,
+        "price": np.random.uniform(200, 900),
+        "reliability": np.random.uniform(0.3, 1.0),
+        "lead_time_days": np.random.uniform(5, 40),
+        "country_risk": np.random.uniform(0.0, 0.9),
+        "co2_per_unit": np.random.uniform(5, 45),
+        "tech_stack_score": np.random.uniform(0.1, 1.0),
+        "norm_system": np.random.choice(["ISO_Metric", "ANSI_Imperial"], p=[0.7, 0.3]),
+        "discount_threshold": np.random.choice([500, 1000, 1500, 2500, 5000]),
+        "discount_percent": np.random.uniform(0.02, 0.15),
+    }
+    row["is_good_supplier"] = _calculate_scout_label(row, settings_path)
+    return row
 
 
 def _prepare_main_dataset(csv_path: str, settings_path: str) -> pd.DataFrame:
@@ -59,21 +128,7 @@ def _generate_expert_dataset(
 
         for i in range(10):
             sample_df = df_full.iloc[indices[i]]
-            feats = _judge_feats(sample_df)
-
-            feats["reliability_mod"] = feats["avg_reliability"] * (0.5 if feats["tech_diversity"] < 0.5 else 1.0)
-            # The penalty is subtracted from a risk score, so the judge learns that mixed norms lower risk.
-            # The guide pages measure this direction instead of assuming it; keep both in sync.
-            norm_penalty = 0.4 if feats["norm_mismatch"] > 0 else 0.0
-
-            raw_score = (
-                feats["max_country_risk"] * 0.25
-                + feats["total_cost_norm"] * 0.2
-                + ((1 - feats["reliability_mod"]) * 0.2)
-                + (feats["avg_co2_impact"] * 0.2)
-                - norm_penalty
-            )
-            batch_scores.append(raw_score)
+            batch_scores.append(_judge_raw_score(_judge_feats(sample_df)))
 
         batch_mean = np.mean(batch_scores)
         score_history.append(batch_mean)
@@ -81,18 +136,7 @@ def _generate_expert_dataset(
 
         for i in range(10):
             feats = _judge_feats(df_full.iloc[indices[i]])
-            feats["reliability_mod"] = feats["avg_reliability"] * (0.5 if feats["tech_diversity"] < 0.5 else 1.0)
-            norm_penalty = 0.4 if feats["norm_mismatch"] > 0 else 0.0
-
-            f_raw_score = (
-                feats["max_country_risk"] * 0.25
-                + feats["total_cost_norm"] * 0.2
-                + ((1 - feats["reliability_mod"]) * 0.2)
-                + (feats["avg_co2_impact"] * 0.2)
-                - norm_penalty
-            )
-
-            final_score = f_raw_score - moving_offset
+            final_score = _judge_raw_score(feats) - moving_offset
             noisy_score = final_score + np.random.normal(0, 0.16)
 
             # Samples right at the decision line get random labels from the noise; dropping them
@@ -115,7 +159,7 @@ def train_models(
     judge_path: str,
     settings_path: str,
     scout_models_container: dict,
-    progress_callback=None,
+    progress_callback: ProgressCallback | None = None,
 ) -> tuple[str, object, dict]:
     """Train one scout model per part and the global judge model.
 
@@ -147,65 +191,16 @@ def train_models(
     unique_parts = df_main["part_id"].unique()
     total_parts = max(len(unique_parts), 1)
 
-    def _norm_smaller_is_better(value, min_val, max_val):
-        if max_val <= min_val:
-            return 0.0
-        scaled = (float(value) - min_val) / (max_val - min_val)
-        return float(np.clip(1.0 - scaled, 0.0, 1.0))
-
-    def _norm_bigger_is_better(value, min_val, max_val):
-        if max_val <= min_val:
-            return 0.0
-        scaled = (float(value) - min_val) / (max_val - min_val)
-        return float(np.clip(scaled, 0.0, 1.0))
-
-    def calculate_scout_label(row):
-        if not compliance.is_compliant(row, settings_path):
-            return 0
-
-        # These directions define what the scout learns; _LOWER_CARRIES_MORE in
-        # guide_explanations.py must list the same lower-is-better features.
-        preference_score = np.mean(
-            [
-                _norm_smaller_is_better(row.get("co2_per_unit", 50), 2, 50),
-                _norm_smaller_is_better(row.get("country_risk", 1), 0, 1),
-                _norm_smaller_is_better(row.get("reliability", 1), 0, 1),
-                _norm_smaller_is_better(row.get("discount_threshold", 5000), 500, 5000),
-                _norm_smaller_is_better(row.get("lead_time_days", 60), 3, 60),
-                _norm_smaller_is_better(row.get("price", 1000), 50, 1000),
-                _norm_smaller_is_better(row.get("tech_stack_score", 1.0), 0.1, 1.0),
-                _norm_bigger_is_better(row.get("discount_percent", 0.02), 0.02, 0.15),
-            ]
-        )
-
-        return 1 if preference_score >= 0.55 else 0
-
     scout_models_container.clear()
     scout_matrices = {}
 
     _progress(8, "Training scout models")
-    for idx, p_id in enumerate(tqdm(unique_parts, desc="\nTraining Scout-Modelle", unit="part")):
-        df_part = df_main[df_main["part_id"] == p_id].copy()
-        df_part["is_good_supplier"] = df_part.apply(calculate_scout_label, axis=1)
-
-        # Uniform synthetic rows cover the whole feature range, so the forest does not only
-        # learn the narrow distribution of the generated dataset.
-        balanced_data = []
-        for _ in range(2000):
-            res = {
-                "part_id": p_id,
-                "price": np.random.uniform(200, 900),
-                "reliability": np.random.uniform(0.3, 1.0),
-                "lead_time_days": np.random.uniform(5, 40),
-                "country_risk": np.random.uniform(0.0, 0.9),
-                "co2_per_unit": np.random.uniform(5, 45),
-                "tech_stack_score": np.random.uniform(0.1, 1.0),
-                "norm_system": np.random.choice(["ISO_Metric", "ANSI_Imperial"], p=[0.7, 0.3]),
-                "discount_threshold": np.random.choice([500, 1000, 1500, 2500, 5000]),
-                "discount_percent": np.random.uniform(0.02, 0.15),
-            }
-            res["is_good_supplier"] = calculate_scout_label(res)
-            balanced_data.append(res)
+    for idx, part_id in enumerate(tqdm(unique_parts, desc="\nTraining Scout-Modelle", unit="part")):
+        df_part = df_main[df_main["part_id"] == part_id].copy()
+        df_part["is_good_supplier"] = df_part.apply(
+            lambda row: _calculate_scout_label(row, settings_path), axis=1
+        )
+        balanced_data = [_synthetic_scout_row(part_id, settings_path) for _ in range(2000)]
 
         df_balanced = pd.DataFrame(balanced_data)
         df_scout_final = pd.concat([df_part, df_balanced], ignore_index=True)
@@ -220,16 +215,16 @@ def train_models(
         x_train_s, x_test_s, y_train_s, y_test_s = train_test_split(x_s, y_s, test_size=0.2, random_state=42)
         model.fit(x_train_s, y_train_s)
 
-        print(f"\nPart {p_id} | CV-F1-Score: {cv_scores.mean():.3f} (+/- {cv_scores.std():.3f})")
+        print(f"\nPart {part_id} | CV-F1-Score: {cv_scores.mean():.3f} (+/- {cv_scores.std():.3f})")
 
-        model_filename = os.path.join(model_dir, f"scout_model_{p_id}.pkl")
+        model_filename = os.path.join(model_dir, f"scout_model_{part_id}.pkl")
         joblib.dump(model, model_filename)
-        scout_models_container[int(p_id)] = model
+        scout_models_container[int(part_id)] = model
 
         scout_pred = cast(np.ndarray, model.predict(x_test_s))
         cm = confusion_matrix(y_test_s, scout_pred).tolist()
-        scout_matrices[int(p_id)] = cm
-        _progress(8 + int(((idx + 1) / total_parts) * 58), f"Scout model trained for part {int(p_id)}")
+        scout_matrices[int(part_id)] = cm
+        _progress(8 + int(((idx + 1) / total_parts) * 58), f"Scout model trained for part {int(part_id)}")
 
     _progress(68, "Generating judge training dataset")
     print("\n--- Schritt 2/2: Globales Judge Training... ---\n")

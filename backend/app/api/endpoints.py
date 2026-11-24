@@ -88,7 +88,7 @@ def optimize_route():
     df = pd.read_csv(DATA_FILE)
     all_part_ids = sorted(df['part_id'].unique().tolist())
     
-    candidates_map = {p_id: get_stable_top_5(p_id, df, ai) for p_id in all_part_ids}
+    candidates_map = {part_id: get_stable_top_5(part_id, df, ai) for part_id in all_part_ids}
 
     return ai.optimize(candidates_map)
 
@@ -236,11 +236,11 @@ def anchor_explanation_route(data: dict, model_type: str = "scout", part_id: int
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
     
-def get_stable_top_5(p_id, df, ai_model, quantity=None):
+def get_stable_top_5(part_id, df, ai_model, quantity=None):
     """Return the five best compliant suppliers of one part.
 
     Args:
-        p_id: Part identifier.
+        part_id: Part identifier.
         df: Full supplier dataset.
         ai_model: The ``SupplyChainAI`` instance.
         quantity: Order quantity for the cost column, or ``None`` for the
@@ -251,26 +251,28 @@ def get_stable_top_5(p_id, df, ai_model, quantity=None):
         ``effective_total_cost`` added, sorted by score and then by lower cost.
         Empty if the part has no compliant suppliers.
     """
-    part_df = df[df['part_id'] == p_id].copy()
-    if part_df.empty: 
-        return []
-
-    # Compliance is a hard gate, so non-compliant suppliers are removed before ranking.
-    part_df = part_df[part_df.apply(ai_model.is_compliant, axis=1)]
-    
+    part_df = _compliant_part_frame(part_id, df, ai_model)
     if part_df.empty:
         return []
 
     if quantity is None:
-        quantity = ai_model._get_quantity_for_part(p_id)
+        quantity = ai_model._get_quantity_for_part(part_id)
 
     part_df = _with_effective_total_cost(part_df, ai_model, quantity)
-    part_df = _with_scout_score(part_df, p_id, ai_model)
+    part_df = _with_scout_score(part_df, part_id, ai_model)
     
     return part_df.sort_values(
         by=['scout_score', 'effective_total_cost'], 
         ascending=[False, True]
     ).head(5).to_dict(orient='records')
+
+
+def _compliant_part_frame(part_id, df, ai_model):
+    part_df = df[df["part_id"] == part_id].copy()
+    if part_df.empty:
+        return part_df
+    # Compliance is a hard gate, so non-compliant suppliers are removed before ranking.
+    return part_df[part_df.apply(ai_model.is_compliant, axis=1)]
 
 
 def _with_effective_total_cost(part_df, ai_model, quantity):
@@ -282,9 +284,9 @@ def _with_effective_total_cost(part_df, ai_model, quantity):
     return part_df
 
 
-def _with_scout_score(part_df, p_id, ai_model):
+def _with_scout_score(part_df, part_id, ai_model):
     part_df_prepared = ai_model._prepare_scout_features(part_df)
-    model = ai_model.scout_models.get(int(p_id))
+    model = ai_model.scout_models.get(int(part_id))
     if model:
         X = part_df_prepared[ai_model.scout_features]
         part_df['scout_score'] = model.predict_proba(X)[:, 1]
@@ -437,6 +439,22 @@ def reset_settings():
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Fehler beim Zurücksetzen: {str(e)}")
 
+def _sample_scout_row(df_all):
+    df_prepared = ai._prepare_scout_features(df_all)
+    columns = list(ai.scout_features) + ["part_id", "part_name"]
+    valid_columns = [column for column in columns if column in df_prepared.columns]
+    return df_prepared[valid_columns].sample(1).iloc[0].to_dict()
+
+
+def _sample_judge_features(df_all):
+    random_chain = []
+    for part_id in df_all["part_id"].unique():
+        part_suppliers = df_all[df_all["part_id"] == part_id]
+        if not part_suppliers.empty:
+            random_chain.append(part_suppliers.sample(1).iloc[0])
+    return ai._calculate_judge_features(pd.DataFrame(random_chain))
+
+
 @router.get("/sample_data")
 def sample_data_route(model_type: str = "scout"):
     """Return a random input for the expert views.
@@ -451,29 +469,13 @@ def sample_data_route(model_type: str = "scout"):
     try:
         if not os.path.exists(DATA_FILE):
             raise HTTPException(status_code=404, detail="Datenbasis fehlt.")
-        
+
         df_all = pd.read_csv(DATA_FILE)
-
         if model_type == "scout":
-            df_prepared = ai._prepare_scout_features(df_all)
-
-            cols = list(ai.scout_features) + ['part_id', 'part_name']
-            valid_cols = [c for c in cols if c in df_prepared.columns]
-            
-            sample_row = df_prepared[valid_cols].sample(1).iloc[0]
-            return sample_row.to_dict()
-
-        elif model_type == "judge":
-            all_part_ids = df_all['part_id'].unique()
-            random_chain = []
-            for p_id in all_part_ids:
-                part_suppliers = df_all[df_all['part_id'] == p_id]
-                if not part_suppliers.empty:
-                    random_chain.append(part_suppliers.sample(1).iloc[0])
-            
-            chain_df = pd.DataFrame(random_chain)
-
-            return ai._calculate_judge_features(chain_df)
+            return _sample_scout_row(df_all)
+        if model_type == "judge":
+            return _sample_judge_features(df_all)
+        return None
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

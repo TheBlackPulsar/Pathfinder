@@ -3,6 +3,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from typing import Callable
+
 from app.core.supply_chain.sklearn_compat import predict_proba as predict_proba_named
 
 
@@ -10,8 +12,8 @@ def predict_scout(
     df_instance: pd.DataFrame,
     scout_models: dict[int, object],
     scout_features: list[str],
-    prepare_fn,
-    is_compliant_fn,
+    prepare_fn: Callable[[pd.DataFrame], pd.DataFrame],
+    is_compliant_fn: Callable[..., bool],
 ) -> np.ndarray:
     """Score supplier rows with the scout model of their part.
 

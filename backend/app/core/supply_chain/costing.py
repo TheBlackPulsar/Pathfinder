@@ -7,7 +7,7 @@ import pandas as pd
 import yaml
 
 
-def get_quantity_for_part(part_id, settings_path: str) -> int | float:
+def get_quantity_for_part(part_id: int, settings_path: str) -> int | float:
     """Return the configured order quantity for one part.
 
     Args:
@@ -57,8 +57,8 @@ def calculate_effective_costs(df: pd.DataFrame, order_quantity, settings_path: s
     total = 0.0
 
     for _, row in df.iterrows():
-        p_id = row.get("part_id")
-        current_qty = order_quantity if order_quantity is not None else get_quantity_for_part(p_id, settings_path)
+        part_id = row.get("part_id")
+        current_qty = order_quantity if order_quantity is not None else get_quantity_for_part(part_id, settings_path)
 
         base_price_total = row["price"] * current_qty
 

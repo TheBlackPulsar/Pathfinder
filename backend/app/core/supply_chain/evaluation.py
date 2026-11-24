@@ -6,17 +6,18 @@ import numpy as np
 import pandas as pd
 
 from app.core.supply_chain import costing
+from app.core.supply_chain.types import EvaluationResult, OrderQuantityPieces, SupplierRow
 
 
 def evaluate_bundle(
-    suppliers_list: list,
-    order_quantity,
+    suppliers_list: list[SupplierRow],
+    order_quantity: OrderQuantityPieces,
     settings_path: str,
     judge_model,
     judge_features: list[str],
     calculate_effective_costs_for_df: Callable[..., float],
     calculate_judge_features_fn: Callable[..., dict],
-) -> dict:
+) -> EvaluationResult:
     """Compute cost, CO2 and judge risk for one complete supplier chain.
 
     Args:
@@ -46,8 +47,8 @@ def evaluate_bundle(
     weighted_qty_sum = 0
 
     for _, row in df.iterrows():
-        p_id = row.get("part_id")
-        p_qty = order_quantity if order_quantity is not None else costing.get_quantity_for_part(p_id, settings_path)
+        part_id = row.get("part_id")
+        p_qty = order_quantity if order_quantity is not None else costing.get_quantity_for_part(part_id, settings_path)
 
         row_df = pd.DataFrame([row])
         eff_cost = calculate_effective_costs_for_df(row_df, p_qty)
@@ -70,7 +71,7 @@ def evaluate_bundle(
         base_risk = 0.5
 
     # The direct formula anchors the score to readable facts even where the learned judge is
-    # overconfident. guide_explanations._displayed_risk must use the same weights.
+    # overconfident. guide_format._displayed_risk must use the same weights.
     direct_impact = (
         feats.get("max_country_risk", 0) * 0.50
         + (1 - feats.get("avg_reliability", 1)) * 0.35
@@ -107,7 +108,7 @@ def evaluate_bundle(
     }
 
 
-def _exact_risk(evaluation: dict) -> float:
+def _exact_risk(evaluation: EvaluationResult) -> float:
     judge = evaluation.get("judge") or {}
     if judge.get("risk_score_exact") is not None:
         return float(judge["risk_score_exact"])
@@ -115,10 +116,10 @@ def _exact_risk(evaluation: dict) -> float:
 
 
 def optimize_candidates(
-    candidates_map: dict,
-    order_quantity,
-    evaluate_fn: Callable[..., dict],
-) -> dict:
+    candidates_map: dict[int, list[SupplierRow]],
+    order_quantity: OrderQuantityPieces,
+    evaluate_fn: Callable[..., EvaluationResult],
+) -> EvaluationResult:
     """Pick one supplier per part that minimizes the judge risk of the chain.
 
     Starts from the first candidate of every part and swaps one part at a time
@@ -138,7 +139,7 @@ def optimize_candidates(
     """
     part_ids = sorted(int(k) for k in candidates_map.keys())
 
-    current_best_chain = {p_id: candidates_map[p_id][0] for p_id in part_ids}
+    current_best_chain = {part_id: candidates_map[part_id][0] for part_id in part_ids}
 
     def get_eval(chain_dict):
         ordered_list = [chain_dict[p] for p in part_ids]
@@ -152,23 +153,23 @@ def optimize_candidates(
 
     for _pass in range(max(len(part_ids), 1)):
         # A repeated chain means the swaps cycle; stop instead of looping forever.
-        signature = tuple(current_best_chain[p_id].get("supplier_name") for p_id in part_ids)
+        signature = tuple(current_best_chain[part_id].get("supplier_name") for part_id in part_ids)
         if signature in seen:
             break
         seen.add(signature)
         changed = False
 
-        for p_id in part_ids:
-            best_found_for_this_part = current_best_chain[p_id]
+        for part_id in part_ids:
+            best_found_for_this_part = current_best_chain[part_id]
             best_risk = current_risk
             best_cost = current_eval["calculator"]["total_cost"]
 
-            for option in candidates_map[p_id]:
+            for option in candidates_map[part_id]:
                 if option.get("supplier_name") == best_found_for_this_part.get("supplier_name"):
                     continue
 
                 test_chain = current_best_chain.copy()
-                test_chain[p_id] = option
+                test_chain[part_id] = option
                 temp_eval = get_eval(test_chain)
                 temp_risk = _exact_risk(temp_eval)
                 temp_cost = temp_eval["calculator"]["total_cost"]
@@ -178,18 +179,18 @@ def optimize_candidates(
                 if temp_risk < best_risk - 1e-4 or (abs(temp_risk - best_risk) <= 1e-4 and temp_cost < best_cost):
                     if temp_risk < best_risk:
                         logs.append(
-                            f"Part {p_id}: Risiko gesenkt auf {round(temp_risk, 3)} durch {option['supplier_name']}"
+                            f"Part {part_id}: Risiko gesenkt auf {round(temp_risk, 3)} durch {option['supplier_name']}"
                         )
                     else:
                         logs.append(
-                            f"Part {p_id}: gleiche Stabilität, geringere Kosten durch {option['supplier_name']}"
+                            f"Part {part_id}: gleiche Stabilität, geringere Kosten durch {option['supplier_name']}"
                         )
                     best_found_for_this_part = option
                     best_risk = temp_risk
                     best_cost = temp_cost
 
-            if best_found_for_this_part.get("supplier_name") != current_best_chain[p_id].get("supplier_name"):
-                current_best_chain[p_id] = best_found_for_this_part
+            if best_found_for_this_part.get("supplier_name") != current_best_chain[part_id].get("supplier_name"):
+                current_best_chain[part_id] = best_found_for_this_part
                 current_eval = get_eval(current_best_chain)
                 current_risk = _exact_risk(current_eval)
                 changed = True

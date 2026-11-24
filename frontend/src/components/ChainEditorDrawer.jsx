@@ -7,16 +7,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 
-const DataRow = ({ label, value, expertOnly = false }) => (
-  <div
-    className={`flex items-center justify-between border-b border-white/5 py-1 last:border-0 ${
-      expertOnly ? 'my-0.5 rounded bg-blue-500/5 px-1' : ''
-    }`}
-  >
-    <span className="text-[9px] font-bold uppercase tracking-tight text-slate-500">{label}</span>
-    <span className="font-mono text-[11px] font-medium text-slate-300">{value}</span>
-  </div>
-);
+import DataRow from './dashboard/DataRow';
 
 /**
  * Full-height drawer for picking suppliers per part on the dashboard.

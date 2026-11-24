@@ -1,5 +1,11 @@
 import { API_V1_BASE } from './apiConfig';
 
+/** @typedef {import('../types/supplyChain.js').SupplierRow} SupplierRow */
+/** @typedef {import('../types/supplyChain.js').EvaluationResult} EvaluationResult */
+/** @typedef {import('../types/supplyChain.js').GuideLocalResult} GuideLocalResult */
+/** @typedef {import('../types/supplyChain.js').GuideGlobalResult} GuideGlobalResult */
+/** @typedef {import('../types/supplyChain.js').SettingsPayload} SettingsPayload */
+
 const SCOUT_EXPLAIN_KEYS = [
   'part_id',
   'part_name',
@@ -30,7 +36,7 @@ export function explainBundleCacheKey(modelType, partId, body) {
 
 /**
  * Load the recommended chain and the five proposals of every part.
- * @returns {Promise<{optimize: object, proposals: object[]}>}
+ * @returns {Promise<{optimize: EvaluationResult, proposals: object[]}>}
  */
 export async function fetchDashboard() {
   const [optimize, ...proposalResults] = await Promise.all([
@@ -50,7 +56,7 @@ export async function fetchDashboard() {
 
 /**
  * Load settings as parsed data plus the raw YAML text.
- * @returns {Promise<{data: object, raw: string}>}
+ * @returns {Promise<SettingsPayload>}
  */
 export async function fetchSettingsPayload() {
   const res = await fetch(`${API_V1_BASE}/settings`);
@@ -171,9 +177,9 @@ export const GUIDE_GLOBAL_STALE_MS = 30 * 60 * 1000;
 
 /**
  * Resolve the selected supplier row for every part from the dashboard state.
- * @param {Record<number, object[]>} candidatesByPart
+ * @param {Record<number, SupplierRow[]>} candidatesByPart
  * @param {Record<number, string>} userSelection
- * @returns {object[]}
+ * @returns {SupplierRow[]}
  */
 export function buildGuideChain(candidatesByPart, userSelection) {
   return Object.keys(candidatesByPart || {})
@@ -197,9 +203,9 @@ export function guideLocalCacheKey(chain) {
 
 /**
  * Explain the user's current chain for the My Chain page.
- * @param {object[]} chain
- * @param {Record<number, object[]>} candidates
- * @returns {Promise<object>}
+ * @param {SupplierRow[]} chain
+ * @param {Record<number, SupplierRow[]>} candidates
+ * @returns {Promise<GuideLocalResult>}
  */
 export async function fetchGuideLocal(chain, candidates) {
   const res = await fetch(`${API_V1_BASE}/guide/local`, {
@@ -215,7 +221,7 @@ export async function fetchGuideLocal(chain, candidates) {
  * Explain how one part or full chains are judged for Decision Patterns.
  * @param {string} scope
  * @param {number} [partId=1]
- * @returns {Promise<object>}
+ * @returns {Promise<GuideGlobalResult>}
  */
 export async function fetchGuideGlobal(scope, partId = 1) {
   const params = new URLSearchParams({ scope, part_id: String(partId) });

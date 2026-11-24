@@ -7,6 +7,7 @@ import pandas as pd
 
 from app.core.supply_chain.constants import TECH_STACK_SCORE_MAP
 from app.core.supply_chain import costing
+from app.core.supply_chain.types import OrderQuantityPieces
 
 
 def prepare_scout_features(df: pd.DataFrame, is_compliant_fn: Callable[..., bool]) -> pd.DataFrame:
@@ -36,10 +37,10 @@ def prepare_scout_features(df: pd.DataFrame, is_compliant_fn: Callable[..., bool
 
 def calculate_judge_features(
     df: pd.DataFrame,
-    order_quantity,
+    order_quantity: OrderQuantityPieces,
     settings_path: str,
     is_compliant_fn: Callable[..., bool],
-) -> dict:
+) -> dict[str, float]:
     """Aggregate one supplier per part into the chain features of the judge.
 
     Args:
@@ -65,8 +66,8 @@ def calculate_judge_features(
     total_mix_cost = 0.0
     total_units = 0
     for _, row in df.iterrows():
-        p_id = row.get("part_id")
-        q = order_quantity if order_quantity is not None else costing.get_quantity_for_part(p_id, settings_path)
+        part_id = row.get("part_id")
+        q = order_quantity if order_quantity is not None else costing.get_quantity_for_part(part_id, settings_path)
         total_mix_cost += costing.calculate_effective_costs(pd.DataFrame([row]), q, settings_path)
         total_units += q
 

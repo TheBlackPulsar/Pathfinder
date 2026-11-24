@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 
+import numpy as np
 import pandas as pd
 
 from app.core.supply_chain import compliance, costing, explainability, guide_explanations
@@ -12,6 +13,15 @@ from app.core.supply_chain.model_repository import ModelRepository
 from app.core.supply_chain.paths import supply_chain_paths
 from app.core.supply_chain import scout_prediction
 from app.core.supply_chain import training as training_mod
+from app.core.supply_chain.types import (
+    EvaluationResult,
+    GuideGlobalResult,
+    GuideLocalPayload,
+    GuideLocalResult,
+    OrderQuantityPieces,
+    ProgressCallback,
+    SupplierRow,
+)
 
 
 class SupplyChainAI:
@@ -67,7 +77,7 @@ class SupplyChainAI:
         """Return whether a supplier row passes the current compliance rules."""
         return compliance.is_compliant(row, self.settings_path)
 
-    def predict_scout(self, df_instance: pd.DataFrame):
+    def predict_scout(self, df_instance: pd.DataFrame) -> np.ndarray:
         """Return scout probabilities for supplier rows; non-compliant rows score 0."""
         return scout_prediction.predict_scout(
             df_instance,
@@ -77,7 +87,7 @@ class SupplyChainAI:
             self._is_compliant_row,
         )
 
-    def train(self, csv_path, progress_callback=None):
+    def train(self, csv_path: str, progress_callback: ProgressCallback | None = None) -> str:
         """Retrain all models from ``csv_path`` and swap them in.
 
         Args:
@@ -98,7 +108,7 @@ class SupplyChainAI:
         self.repository.judge_model = judge_model
         return msg
 
-    def evaluate(self, suppliers_list, order_quantity=None):
+    def evaluate(self, suppliers_list: list[SupplierRow], order_quantity: OrderQuantityPieces = None) -> EvaluationResult:
         """Score one chain; see ``evaluation.evaluate_bundle`` for the result shape."""
         return evaluation_mod.evaluate_bundle(
             suppliers_list,
@@ -110,7 +120,11 @@ class SupplyChainAI:
             lambda df, qty: calculate_judge_features(df, qty, self.settings_path, self._is_compliant_row),
         )
 
-    def optimize(self, candidates_map, order_quantity=None):
+    def optimize(
+        self,
+        candidates_map: dict[int, list[SupplierRow]],
+        order_quantity: OrderQuantityPieces = None,
+    ) -> EvaluationResult:
         """Find the most stable chain; see ``evaluation.optimize_candidates``."""
         return evaluation_mod.optimize_candidates(
             candidates_map,
@@ -118,7 +132,7 @@ class SupplyChainAI:
             lambda suppliers, qty: self.evaluate(suppliers, qty),
         )
 
-    def get_feature_importance(self, model_type="scout", part_id=1):
+    def get_feature_importance(self, model_type: str = "scout", part_id: int = 1) -> dict[str, float] | None:
         """Return the feature importances of a scout (per part) or the judge."""
         return explainability.get_feature_importance(
             model_type,
@@ -184,7 +198,7 @@ class SupplyChainAI:
             self.predict_scout,
         )
 
-    def guide_local(self, payload: dict):
+    def guide_local(self, payload: GuideLocalPayload) -> GuideLocalResult:
         """Explain the user's current chain for the My Chain page."""
         return guide_explanations.explain_local(
             payload,
@@ -197,7 +211,7 @@ class SupplyChainAI:
             self.judge_features,
         )
 
-    def guide_global(self, scope: str = "part", part_id: int = 1):
+    def guide_global(self, scope: str = "part", part_id: int = 1) -> GuideGlobalResult:
         """Explain how one part or the full chain is usually judged (Decision Patterns)."""
         return guide_explanations.explain_global(
             scope,

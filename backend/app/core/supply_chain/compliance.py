@@ -44,7 +44,7 @@ def get_effective_rules(part_id: int, settings_path: str) -> dict:
         return {}
 
 
-def is_compliant(row, settings_path: str) -> bool:
+def is_compliant(row: dict, settings_path: str) -> bool:
     """Check one supplier row against the effective compliance rules.
 
     Args:
@@ -57,8 +57,8 @@ def is_compliant(row, settings_path: str) -> bool:
         a rule is violated, a required column is missing, or the check fails.
     """
     try:
-        p_id = row["part_id"]
-        rules = get_effective_rules(p_id, settings_path)
+        part_id = row["part_id"]
+        rules = get_effective_rules(part_id, settings_path)
 
         if not rules:
             return True

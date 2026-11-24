@@ -5,12 +5,11 @@ import { MapPin, Clock3, X } from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import 'leaflet-routing-machine';
-import * as turf from '@turf/turf';
-
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 
 import { fetchGpiData, fetchWorldGeoJson } from '../lib/backendApi';
+import { countriesAlongRoute } from '../lib/routeCountries';
 
 let DefaultIcon = L.icon({
     iconUrl: markerIcon,
@@ -145,36 +144,7 @@ const LocalizationView = ({ selectedSupplier, onClose }) => {
   };
 
   const updateActiveRouteCountries = useCallback((coords, startCoords, endCoords) => {
-    if (!worldData) return;
-
-    const initialCountries = new Set();
-
-    // Always keep start and end countries even if the corridor sampling misses them.
-    worldData.features.forEach(feature => {
-      const ptStart = turf.point([startCoords[1], startCoords[0]]);
-      const ptEnd = turf.point([endCoords[1], endCoords[0]]);
-      
-      if (turf.booleanPointInPolygon(ptStart, feature) || 
-          turf.booleanPointInPolygon(ptEnd, feature)) {
-        initialCountries.add(feature.properties.ADM0_A3.trim());
-      }
-    });
-
-    const allCoords = coords.map(c => [c.lng, c.lat]);
-    // Sample every nth point so turf stays fast on long OSRM polylines.
-    const step = Math.max(1, Math.floor(allCoords.length / 200));
-    const simplifiedCoords = allCoords.filter((_, index) => index % step === 0);
-    const routeLine = turf.lineString(simplifiedCoords);
-    // 5 km buffer catches border crossings near the drawn road.
-    const bufferedRoute = turf.buffer(routeLine, 5, { units: 'kilometers' });
-
-    worldData.features.forEach(feature => {
-      if (turf.booleanIntersects(bufferedRoute, feature)) {
-        initialCountries.add(feature.properties.ADM0_A3.trim());
-      }
-    });
-
-    setActiveCountries(Array.from(initialCountries));
+    setActiveCountries(countriesAlongRoute(worldData, coords, startCoords, endCoords));
   }, [worldData]);
 
   useEffect(() => {
