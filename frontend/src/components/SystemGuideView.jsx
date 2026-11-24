@@ -81,6 +81,12 @@ function PrototypeCard({ card, chain = false }) {
   );
 }
 
+/**
+ * Decision Patterns page: global drivers, common rules and typical cases.
+ * @param {object} props
+ * @param {number[]} [props.partIds]
+ * @param {Record<number, string>} [props.partLabels]
+ */
 export default function SystemGuideView({ partIds = [], partLabels = {} }) {
   const [method, setMethod] = useState('shifts');
   const [scope, setScope] = useState('part');
@@ -131,6 +137,7 @@ export default function SystemGuideView({ partIds = [], partLabels = {} }) {
       {query.isError && <GuideState error label="The overview could not be prepared. Check that the backend is running, then open this page again." />}
       {query.data?.error && <GuideState error label={query.data.error} />}
 
+      {/* Typical Cases uses fitContent so the tab panel has no inner scrollbar. */}
       {query.data && !query.data.error && (
         <MethodPanel
           belowFilters

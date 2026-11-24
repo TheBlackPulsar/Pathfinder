@@ -23,6 +23,7 @@ L.Marker.prototype.options.icon = DefaultIcon;
 const RPTU_COORDS = [49.424639, 7.753432];
 const WORLD_BOUNDS = [[-90, -180], [90, 180]];
 
+/** OSRM routing control; the built-in itinerary UI is hidden below. */
 const RoutingMachine = ({ selectedCoords, onRouteFound, onRouteGeometry }) => {
   const map = useMap();
   const routingControlRef = useRef(null);
@@ -66,8 +67,9 @@ const RoutingMachine = ({ selectedCoords, onRouteFound, onRouteGeometry }) => {
       console.error("Routing error:", e?.error || e);
     });
 
+    // Hide the OSRM itinerary panel; only the route line should appear on the map.
     const container = control.getContainer();
-    if (container) container.style.display = 'none';  // OSRM-UI brauchen wir nicht
+    if (container) container.style.display = 'none';
 
     return () => {
       if (routingControlRef.current) {
@@ -98,6 +100,12 @@ const ChangeView = ({ center }) => {
   return null;
 };
 
+/**
+ * Map overlay for one supplier: route to RPTU and GPI-colored border crossings.
+ * @param {object} props
+ * @param {object} props.selectedSupplier
+ * @param {() => void} props.onClose
+ */
 const LocalizationView = ({ selectedSupplier, onClose }) => {
   const [mapCenter, setMapCenter] = useState(RPTU_COORDS);
   const [routeInfo, setRouteInfo] = useState(null);
@@ -139,8 +147,9 @@ const LocalizationView = ({ selectedSupplier, onClose }) => {
   const updateActiveRouteCountries = useCallback((coords, startCoords, endCoords) => {
     if (!worldData) return;
 
-    const initialCountries = new Set(); // Start/Endpunkt immer mitnehmen, auch bei grober Route
+    const initialCountries = new Set();
 
+    // Always keep start and end countries even if the corridor sampling misses them.
     worldData.features.forEach(feature => {
       const ptStart = turf.point([startCoords[1], startCoords[0]]);
       const ptEnd = turf.point([endCoords[1], endCoords[0]]);
@@ -152,10 +161,12 @@ const LocalizationView = ({ selectedSupplier, onClose }) => {
     });
 
     const allCoords = coords.map(c => [c.lng, c.lat]);
-    const step = Math.max(1, Math.floor(allCoords.length / 200)); // turf-Perf: nicht jeden Punkt prüfen
+    // Sample every nth point so turf stays fast on long OSRM polylines.
+    const step = Math.max(1, Math.floor(allCoords.length / 200));
     const simplifiedCoords = allCoords.filter((_, index) => index % step === 0);
     const routeLine = turf.lineString(simplifiedCoords);
-    const bufferedRoute = turf.buffer(routeLine, 5, { units: 'kilometers' }); // Korridor für Grenzüberquerungen
+    // 5 km buffer catches border crossings near the drawn road.
+    const bufferedRoute = turf.buffer(routeLine, 5, { units: 'kilometers' });
 
     worldData.features.forEach(feature => {
       if (turf.booleanIntersects(bufferedRoute, feature)) {

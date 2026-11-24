@@ -8,6 +8,23 @@ from app.core.supply_chain.paths import backend_root
 
 
 def run_data_generation(n_parts=5, suppliers_per_part=1000, progress_callback=None):
+    """Generate the synthetic supplier dataset and write ``supply_chain_data.csv``.
+
+    Supplier names, locations and country risk come from real source files in
+    the backend folder; prices, reliability, lead times, CO2 and discounts are
+    random.
+
+    Args:
+        n_parts: Number of parts. Must not exceed the five built-in part names.
+        suppliers_per_part: Number of supplier rows generated per part.
+        progress_callback: Optional ``callback(percent, message)`` for the UI.
+
+    Returns:
+        A short status message with the number of generated rows.
+
+    Raises:
+        FileNotFoundError: If the names, cities or peace index CSV is missing.
+    """
     def _progress(percent, message):
         if progress_callback:
             progress_callback(int(percent), message)
@@ -36,7 +53,8 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000, progress_callback=No
     gpi_df['Country_Match'] = gpi_df['Country'].str.strip().str.lower()
     gpi_clean = gpi_df.groupby('Country_Match')['Overall Scores'].mean().reset_index()
 
-    gpi_clean.loc[gpi_clean['Overall Scores'] <= 0.1, 'Overall Scores'] = 5.0  # GPI ~0 wäre sonst unrealistisch niedrig
+    # A peace index near 0 marks missing data, not a perfectly safe country; treat it as maximum risk.
+    gpi_clean.loc[gpi_clean['Overall Scores'] <= 0.1, 'Overall Scores'] = 5.0
     gpi_clean['country_risk'] = np.clip(np.round((gpi_clean['Overall Scores'] - 1) / 4, 4), 0, 1)
 
     _progress(28, "Sampling supplier geolocations")
@@ -64,8 +82,9 @@ def run_data_generation(n_parts=5, suppliers_per_part=1000, progress_callback=No
         current_geo = coords_sample.iloc[i]
         country_match_val = current_geo['Country_Match']
 
+        # Countries without a peace index entry get the average risk instead of being dropped.
         risk_row = gpi_clean[gpi_clean['Country_Match'] == country_match_val]
-        c_risk = risk_row['country_risk'].values[0] if not risk_row.empty else 0.275  # kein GPI-Match → Mittelwert
+        c_risk = risk_row['country_risk'].values[0] if not risk_row.empty else 0.275
 
         discount_percent = np.clip(0.05 + (c_risk * 0.1) - (reliability - 0.65) * 0.1 + np.random.uniform(-0.02, 0.05), 0.02, 0.15)
         discount_threshold = random.choice([500, 1000, 1500, 2500, 5000])

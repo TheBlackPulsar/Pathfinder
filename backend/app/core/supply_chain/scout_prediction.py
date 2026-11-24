@@ -13,6 +13,20 @@ def predict_scout(
     prepare_fn,
     is_compliant_fn,
 ) -> np.ndarray:
+    """Score supplier rows with the scout model of their part.
+
+    Args:
+        df_instance: Supplier rows to score.
+        scout_models: Fitted scout models keyed by part id.
+        scout_features: Feature columns the scout models expect.
+        prepare_fn: Adds derived scout columns such as ``tech_stack_score``.
+        is_compliant_fn: Returns whether a prepared row passes compliance.
+
+    Returns:
+        One probability per row that the supplier is a good choice. Rows of a
+        part without its own model fall back to the model of part 1; rows that
+        fail compliance score 0.
+    """
     final_scores = []
     df_prepared = prepare_fn(df_instance)
 
@@ -27,7 +41,7 @@ def predict_scout(
         else:
             prob = 0.0
 
-        # Nicht-compliant -> Score 0, unabhängig vom RF-Output
+        # Compliance is a hard gate: a non-compliant supplier must never outrank a compliant one.
         modifier = 0.0 if not is_compliant_fn(row) else 1.0
         final_scores.append(float(prob * modifier))
 

@@ -62,6 +62,19 @@ def _ensure_models(paths: dict[str, str]) -> None:
 
 
 def ensure_runtime_artifacts() -> dict[str, str]:
+    """Create the settings file, dataset and models if any of them are missing.
+
+    Runs at import time of the API so a fresh checkout starts without manual
+    steps. Generating data and training models can take several minutes on the
+    first start.
+
+    Returns:
+        The supply chain paths from ``supply_chain_paths``.
+
+    Raises:
+        FileNotFoundError: If neither ``settings.yaml`` nor the default settings
+            file exists.
+    """
     paths = supply_chain_paths()
     os.makedirs(paths["model_dir"], exist_ok=True)
     _ensure_settings(paths)

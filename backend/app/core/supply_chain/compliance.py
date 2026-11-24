@@ -6,6 +6,17 @@ import yaml
 
 
 def get_effective_rules(part_id: int, settings_path: str) -> dict:
+    """Resolve the compliance rules that apply to one part.
+
+    Args:
+        part_id: Part identifier.
+        settings_path: Path to ``settings.yaml``.
+
+    Returns:
+        The global rules merged with the part-specific overrides. When
+        ``strict_override`` is true, only the global rules are returned.
+        Returns an empty dict when the file is missing, empty, or unreadable.
+    """
     try:
         if not os.path.exists(settings_path):
             return {}
@@ -22,7 +33,7 @@ def get_effective_rules(part_id: int, settings_path: str) -> dict:
         strict_override = global_rules.get("strict_override", False)
 
         if strict_override:
-            return global_rules  # Part-spezifische Regeln komplett ignorieren
+            return global_rules
 
         effective = global_rules.copy()
         effective.update(part_specific)
@@ -34,6 +45,17 @@ def get_effective_rules(part_id: int, settings_path: str) -> dict:
 
 
 def is_compliant(row, settings_path: str) -> bool:
+    """Check one supplier row against the effective compliance rules.
+
+    Args:
+        row: Supplier row (Series or dict) with ``part_id``, ``country_risk``,
+            ``reliability``, ``co2_per_unit`` and ``norm_system``.
+        settings_path: Path to ``settings.yaml``.
+
+    Returns:
+        True if the row passes every rule or no rules are configured. False if
+        a rule is violated, a required column is missing, or the check fails.
+    """
     try:
         p_id = row["part_id"]
         rules = get_effective_rules(p_id, settings_path)
@@ -57,6 +79,7 @@ def is_compliant(row, settings_path: str) -> bool:
     except KeyError as exc:
         print(f"DEBUG: Spalte {exc} fehlt in {type(row)}")
         return False
-    except Exception as exc:  # noqa: BLE001
+    # Ranking calls this per row; one malformed row must exclude that supplier, not abort the request.
+    except Exception as exc:
         print(f"DEBUG: Fehler bei Compliance-Check: {exc}")
         return False

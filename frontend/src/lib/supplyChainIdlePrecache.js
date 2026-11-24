@@ -63,12 +63,14 @@ async function prefetchQuerySafe(queryClient, options, signal) {
       meta: PREFETCH_META,
     });
   } catch {
+    // Idle prefetch failures must not interrupt later queue items.
+    return;
   }
 }
 
-// Eine Warteschlange, damit Guide-Prefetch nicht parallel zu SHAP/Anchors läuft
 let precacheTail = Promise.resolve();
 
+/** Run idle prefetches one after another so guide work never races SHAP or Anchors. */
 function enqueuePrecache(task) {
   const run = precacheTail.then(task, task);
   precacheTail = run.then(
@@ -81,6 +83,7 @@ function enqueuePrecache(task) {
 async function prefetchGuideResults(queryClient, { partIds, getGuideTarget, signal, getExtraBusy, includeGlobal = true }) {
   const wrap = (opts) => ({ ...opts, getExtraBusy });
 
+  // Same query keys as My Chain and Decision Patterns, so opening those tabs is instant.
   if (includeGlobal) {
   for (const partId of partIds) {
     await prefetchQuerySafe(
@@ -124,7 +127,19 @@ async function prefetchGuideResults(queryClient, { partIds, getGuideTarget, sign
   );
 }
 
-// Hintergrund-Prefetch: erst Insights, dann Explain — nur Scout, Judge wäre zu teuer
+/**
+ * Warm Insights and Explain caches while the UI is idle.
+ * Order: Insights → SHAP → local tree → Anchors (slowest) → guide pages.
+ * Scout only: judge explanations are too expensive for background work.
+ * @param {object} options
+ * @param {import('@tanstack/react-query').QueryClient} options.queryClient
+ * @param {number[]} options.partIds
+ * @param {object[]} options.flatCandidates
+ * @param {AbortSignal} options.signal
+ * @param {() => boolean} [options.getExtraBusy]
+ * @param {() => {candidatesByPart: object, userSelection: object}} [options.getGuideTarget]
+ * @returns {Promise<void>}
+ */
 export async function runSupplyChainIdlePrecache({
   queryClient,
   partIds,
@@ -183,6 +198,7 @@ async function runSupplyChainIdlePrecacheBody({
     }
   }
 
+  // Scout only: judge SHAP/ALE would saturate the API during idle time.
   const models = ['scout'];
   for (const cand of flatCandidates) {
     if (signal.aborted) return;
@@ -222,7 +238,7 @@ async function runSupplyChainIdlePrecacheBody({
     }
   }
 
-  // Anchors zuletzt — langsamster Endpoint, nur Dashboard-Kandidaten (kein Random Scout)
+  // Anchors last: slowest endpoint and only needed for dashboard candidates.
   for (const cand of flatCandidates) {
     if (signal.aborted) return;
     const partId = cand.part_id || 1;
@@ -242,10 +258,19 @@ async function runSupplyChainIdlePrecacheBody({
     }
   }
 
-  // Guide-Seiten zuletzt: dieselben Schlüssel wie My Chain und Decision Patterns
   await prefetchGuideResults(queryClient, { partIds, getGuideTarget, signal, getExtraBusy });
 }
 
+/**
+ * Prefetch only the My Chain explanation for the current selection.
+ * @param {object} options
+ * @param {import('@tanstack/react-query').QueryClient} options.queryClient
+ * @param {Record<number, object[]>} options.candidatesByPart
+ * @param {Record<number, string>} options.userSelection
+ * @param {AbortSignal} options.signal
+ * @param {() => boolean} [options.getExtraBusy]
+ * @returns {Promise<void>}
+ */
 export function prefetchGuideLocalForSelection({
   queryClient,
   candidatesByPart,

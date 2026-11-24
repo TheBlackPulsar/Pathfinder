@@ -15,12 +15,14 @@ from pydantic import BaseModel
 import traceback
 
 router = APIRouter()
+# Runs at import so the first request already finds settings, data and trained models.
 ensure_runtime_artifacts()
 ai = SupplyChainAI()
 _APP_PATHS = supply_chain_paths()
 DATA_FILE = _APP_PATHS["data_path"]
 SETTINGS_FILE = _APP_PATHS["settings_path"]
 SETTINGS_DEFAULT_FILE = _APP_PATHS["settings_default_path"]
+# FastAPI runs sync routes in a thread pool, so training writes progress while polling reads it.
 _progress_lock = threading.Lock()
 _operation_progress = {
     "train": {"state": "idle", "progress": 0, "message": "Idle"},
@@ -40,14 +42,29 @@ def _get_operation_progress(operation: str):
         return _operation_progress.get(operation, {"state": "unknown", "progress": 0, "message": "Unknown operation"}).copy()
 
 class Settings(BaseModel):
+    """Minimal settings payload with the default order quantity in pieces."""
+
     default_order_quantity: int
 
 def load_config(file_path):
+    """Read a YAML file and return its parsed content.
+
+    Raises:
+        OSError: If the file cannot be opened.
+        yaml.YAMLError: If the content is not valid YAML.
+    """
     with open(file_path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 @router.post("/train")
 def train_route():
+    """Retrain all scout models and the judge on the current dataset.
+
+    Progress can be polled at ``/progress/train`` while this request runs.
+
+    Raises:
+        HTTPException: 404 if the dataset is missing, 500 if training fails.
+    """
     if not os.path.exists(DATA_FILE):
         raise HTTPException(status_code=404, detail="CSV nicht gefunden")
     try:
@@ -64,7 +81,10 @@ def train_route():
 
 @router.post("/optimize")
 def optimize_route():
+    """Return the recommended chain built from the top five suppliers of every part.
 
+    See ``evaluation.optimize_candidates`` for the result shape.
+    """
     df = pd.read_csv(DATA_FILE)
     all_part_ids = sorted(df['part_id'].unique().tolist())
     
@@ -74,8 +94,15 @@ def optimize_route():
 
 @router.post("/evaluate")
 def evaluate_route(suppliers: list = Body(...)):
+    """Score the chain formed by the posted supplier rows.
+
+    Returns:
+        The ``evaluate_bundle`` result. An empty selection returns zero metrics
+        with status Unknown; a failure returns ``{"error", "status": "Error"}``
+        with HTTP 200 so the dashboard keeps rendering.
+    """
     try:
-        # Leere Auswahl -> neutrale Metriken, damit UI nicht crasht
+        # Empty selection returns neutral metrics so the dashboard does not crash.
         if not suppliers or len(suppliers) == 0:
             return {
                 "calculator": {"total_cost": 0, "total_co2": 0, "max_lead_time": 0},
@@ -89,6 +116,11 @@ def evaluate_route(suppliers: list = Body(...)):
 
 @router.post("/generate_data")
 def generate_data():
+    """Regenerate the synthetic supplier dataset; progress is at ``/progress/generate_data``.
+
+    Raises:
+        HTTPException: 500 if generation fails.
+    """
     try:
         _set_operation_progress("generate_data", "running", 1, "Starting data generation")
         msg = run_data_generation(
@@ -102,12 +134,22 @@ def generate_data():
 
 @router.get("/progress/{operation}")
 def operation_progress(operation: str):
+    """Return state, percent and message of ``train`` or ``generate_data``.
+
+    Raises:
+        HTTPException: 404 for any other operation name.
+    """
     if operation not in ["train", "generate_data"]:
         raise HTTPException(status_code=404, detail="Operation nicht gefunden")
     return {"status": "success", "operation": operation, **_get_operation_progress(operation)}
 
 @router.post("/shap_values")
 def shap_route(data: dict, model_type: str = "scout", part_id: int = 1):
+    """Return SHAP values for one posted supplier or chain feature row.
+
+    Raises:
+        HTTPException: 400 if the explanation fails.
+    """
     try:
         input_df = pd.DataFrame([data])
         return ai.get_shap_values(input_df, model_type, part_id=part_id)
@@ -116,6 +158,11 @@ def shap_route(data: dict, model_type: str = "scout", part_id: int = 1):
 
 @router.post("/explainlocal")
 def local_explanation_route(data: dict, model_type: str = "scout", part_id: int = 1):
+    """Return the local surrogate tree for one posted supplier or chain feature row.
+
+    Raises:
+        HTTPException: 500 if the explanation fails.
+    """
     try:
         input_df = pd.DataFrame([data])
         
@@ -133,6 +180,14 @@ def local_explanation_route(data: dict, model_type: str = "scout", part_id: int 
     
 @router.post("/guide/local")
 def guide_local_route(payload: dict = Body(...)):
+    """Explain the posted chain for the My Chain page.
+
+    Args:
+        payload: ``{"chain": [supplier rows], "candidates": {part_id: [rows]}}``.
+
+    Raises:
+        HTTPException: 500 if the explanation fails.
+    """
     try:
         return ai.guide_local(payload)
     except Exception as e:
@@ -143,6 +198,11 @@ def guide_local_route(payload: dict = Body(...)):
 
 @router.get("/guide/global")
 def guide_global_route(scope: str = "part", part_id: int = 1):
+    """Explain how one part (``scope=part``) or full chains (``scope=chain``) are judged.
+
+    Raises:
+        HTTPException: 400 for an unknown scope, 500 if the explanation fails.
+    """
     try:
         if scope not in ("part", "chain"):
             raise HTTPException(status_code=400, detail="scope must be 'part' or 'chain'")
@@ -157,6 +217,11 @@ def guide_global_route(scope: str = "part", part_id: int = 1):
 
 @router.post("/explain_anchors")
 def anchor_explanation_route(data: dict, model_type: str = "scout", part_id: int = 1):
+    """Return the Anchors rule for one posted supplier or chain feature row.
+
+    Raises:
+        HTTPException: 400 for an unknown model type, 500 if the explanation fails.
+    """
     try:
         if model_type not in ["scout", "judge"]:
             raise HTTPException(status_code=400, detail="model_type must be 'scout' or 'judge'")
@@ -172,11 +237,25 @@ def anchor_explanation_route(data: dict, model_type: str = "scout", part_id: int
         raise HTTPException(status_code=500, detail=str(e))
     
 def get_stable_top_5(p_id, df, ai_model, quantity=None):
+    """Return the five best compliant suppliers of one part.
+
+    Args:
+        p_id: Part identifier.
+        df: Full supplier dataset.
+        ai_model: The ``SupplyChainAI`` instance.
+        quantity: Order quantity for the cost column, or ``None`` for the
+            configured quantity of the part.
+
+    Returns:
+        Up to five supplier dicts with ``scout_score`` and
+        ``effective_total_cost`` added, sorted by score and then by lower cost.
+        Empty if the part has no compliant suppliers.
+    """
     part_df = df[df['part_id'] == p_id].copy()
     if part_df.empty: 
         return []
 
-    # Compliance ist Hard-Gate vor Ranking rausfiltern
+    # Compliance is a hard gate, so non-compliant suppliers are removed before ranking.
     part_df = part_df[part_df.apply(ai_model.is_compliant, axis=1)]
     
     if part_df.empty:
@@ -215,6 +294,11 @@ def _with_scout_score(part_df, p_id, ai_model):
 
 @router.post("/upload_csv")
 async def upload_csv(file: UploadFile = File(...)):
+    """Replace the supplier dataset with the uploaded CSV; retrain afterwards to use it.
+
+    Raises:
+        HTTPException: 500 if the file cannot be written.
+    """
     target_path = DATA_FILE
     try:
         with open(target_path, "wb") as buffer:
@@ -225,19 +309,29 @@ async def upload_csv(file: UploadFile = File(...)):
     
 @router.get("/settings")
 def get_settings():
+    """Return the settings parsed (``data``) and as the raw YAML text (``raw``).
+
+    Raises:
+        HTTPException: 500 if the file cannot be read or parsed.
+    """
     try:
         with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
             raw_content = f.read()
-        
+
+        # The editor shows the raw text so the user's formatting survives a save.
         data = yaml.safe_load(raw_content)
         
-        # raw + parsed Editor soll Formatierung/Kommentare behalten
         return {"data": data, "raw": raw_content}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Fehler beim Laden der Settings: {str(e)}")
 
 @router.post("/settings")
 def update_settings(payload: dict = Body(...)):
+    """Overwrite ``settings.yaml`` with ``payload["raw_content"]`` after a syntax check.
+
+    Raises:
+        HTTPException: 400 if the content is empty or not valid YAML.
+    """
     raw_content = payload.get("raw_content")
     
     if not raw_content:
@@ -255,15 +349,22 @@ def update_settings(payload: dict = Body(...)):
     
 @router.get("/settings/defaults")
 def get_default_settings():
+    """Return the parsed factory default settings."""
     return {"data": load_config(SETTINGS_DEFAULT_FILE)}
 
 @router.get("/proposals/{part_id}")
 def get_proposals(part_id: int):
+    """Return the top five compliant suppliers of one part for the dashboard."""
     df = pd.read_csv(DATA_FILE)
     return {"part_id": part_id, "proposals": get_stable_top_5(part_id, df, ai)}
     
 @router.get("/feature_importance")
 def feature_importance_route(model_type: str = "scout", part_id: int = 1):
+    """Return feature importances of a scout or the judge.
+
+    Raises:
+        HTTPException: 400 if the model is not loaded.
+    """
     importance = ai.get_feature_importance(model_type, part_id=part_id)
     if not importance:
         raise HTTPException(status_code=400, detail="Modell nicht gefunden")
@@ -271,6 +372,12 @@ def feature_importance_route(model_type: str = "scout", part_id: int = 1):
 
 @router.get("/analysis_data")
 def analysis_data_route(feature_name: str, model_type: str = "scout", part_id: int = 1):
+    """Return the feature-effect curve of one feature (ALE or per-value means).
+
+    Raises:
+        HTTPException: 404 if no background data or result exists, 400 for an
+            unknown feature.
+    """
     X_background = ai._get_background_data(model_type, part_id)
 
     if X_background is None or len(X_background) == 0:
@@ -288,11 +395,12 @@ def analysis_data_route(feature_name: str, model_type: str = "scout", part_id: i
 
 @router.get("/confusion_matrix")
 def confusion_route(model_type: str = "scout", part_id: int = 1):
+    """Return the test-set confusion matrix of a scout or the judge from ``metrics.pkl``."""
     metrics_path = os.path.join(_APP_PATHS["model_dir"], "metrics.pkl")
     metrics = joblib.load(metrics_path)
 
     if model_type == "scout":
-        # Fallback Part 1 für alte metrics.pkl ohne per-part Scout-Matrizen
+        # Older metrics files stored a single scout matrix under part 1.
         matrix = metrics["scout"].get(int(part_id), metrics["scout"].get(1))
     else:
         matrix = metrics["judge"]
@@ -304,6 +412,11 @@ def confusion_route(model_type: str = "scout", part_id: int = 1):
 
 @router.post("/settings/reset")
 def reset_settings():
+    """Copy the default settings over ``settings.yaml`` and return the new content.
+
+    Raises:
+        HTTPException: 404 if the default file is missing, 500 if the copy fails.
+    """
     try:
         if not os.path.exists(SETTINGS_DEFAULT_FILE):
             raise HTTPException(status_code=404, detail="Default settings file not found")
@@ -326,6 +439,15 @@ def reset_settings():
 
 @router.get("/sample_data")
 def sample_data_route(model_type: str = "scout"):
+    """Return a random input for the expert views.
+
+    Returns:
+        One random supplier row with scout features for ``scout``, or the judge
+        features of a random one-supplier-per-part chain for ``judge``.
+
+    Raises:
+        HTTPException: 404 if the dataset is missing, 500 on any other failure.
+    """
     try:
         if not os.path.exists(DATA_FILE):
             raise HTTPException(status_code=404, detail="Datenbasis fehlt.")
@@ -358,6 +480,11 @@ def sample_data_route(model_type: str = "scout"):
     
 @router.get("/gpi_data")
 def get_gpi_data():
+    """Return the Global Peace Index score and ISO3 code per country name.
+
+    Raises:
+        HTTPException: 404 if the GPI CSV is missing, 500 if it cannot be read.
+    """
     csv_file = os.path.join(_APP_PATHS["base_path"], "global_peace_index_2023.csv")
 
     if not os.path.exists(csv_file):
@@ -365,7 +492,7 @@ def get_gpi_data():
     
     try:
         df = pd.read_csv(csv_file, usecols=['Country', 'Overall Scores', 'iso3c'])
-        # GPI vs. GeoJSON: Ländernamen matchen nicht 1:1
+        # The map GeoJSON uses shortened country names that do not match the GPI names.
         name_mapping = {
             "United States of America": "United States",
             "Czech Republic": "Czechia",

@@ -4,20 +4,19 @@ import {
   Wrench, Upload
 } from 'lucide-react';
 
+/**
+ * Settings page: quantities, dataset tools and compliance YAML editor.
+ * @param {object} props
+ */
 const SettingsView = ({
   data,
-  API_BASE,
   settings,
   setSettings, 
   isGenerating, 
   handleGenerateData, 
   isUploading, 
   handleFileUpload, 
-  orderQuantity, 
-  setOrderQuantity, 
-  handleSaveSettings, 
   isSaving, 
-  showSuccess,
   isTraining,
   trainingProgress = 0,
   handleTrainModel,
@@ -228,8 +227,8 @@ const SettingsView = ({
               )}
               <button
                 onClick={() => {
+                  // Quantity-only saves do not need a retrain.
                   if (isLastStep || totalSteps === 0) {
-                    // Mengen-Änderung braucht kein Retraining — nur Settings persistieren
                     handleSave({ requiresRetraining: false });
                   } else {
                     setWizardStep(prev => prev + 1);
@@ -263,7 +262,6 @@ const SettingsView = ({
                   </div>
                 </div>
 
-                {/* Fallback wenn YAML-Edit kaputt geht */}
                 <button
                   onClick={async () => {
                     await handleReset();
@@ -285,7 +283,7 @@ const SettingsView = ({
               </div>
               
               <div className="flex gap-4 mt-6">
-                {/* Compliance-Regeln ändern Modell-Semantik → Retrain nötig */}
+                {/* Compliance rule changes alter labels, so Apply Config triggers a retrain. */}
                 <button
                   onClick={() => handleSave({ requiresRetraining: true })}
                   disabled={!isValidYaml || isSaving}

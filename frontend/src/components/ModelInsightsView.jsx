@@ -84,6 +84,12 @@ function scoutMaterialLabel(partId, scoutPartLabels) {
   return `Part ${partId}`;
 }
 
+/**
+ * Expert Insights: feature importance, confusion matrix and effect curves.
+ * @param {object} props
+ * @param {number[]} [props.availablePartIds]
+ * @param {Record<number, string>} [props.scoutPartLabels]
+ */
 const ModelInsightsView = ({ availablePartIds = [], scoutPartLabels = {} }) => {
   const [modelType, setModelType] = useState('scout');
   const [selectedPart, setSelectedPart] = useState(availablePartIds[0] || 1);
@@ -94,13 +100,14 @@ const ModelInsightsView = ({ availablePartIds = [], scoutPartLabels = {} }) => {
   const selectorRef = useRef(null);
 
   useEffect(() => {
+    // After retrain the part list can shrink; keep the selection inside the new set.
     if (availablePartIds.length > 0 && !availablePartIds.includes(selectedPart)) {
-      setSelectedPart(availablePartIds[0]); // nach Retrain kann die Part-Liste schrumpfen
+      setSelectedPart(availablePartIds[0]);
     }
   }, [availablePartIds, selectedPart]);
 
   const partQueryParam = modelType === 'scout' ? `&part_id=${selectedPart}` : '';
-  // Judge hängt nicht an part_id — fester Cache-Key spart doppelte Prefetch-Rows
+  // Judge does not depend on part_id, so a fixed key avoids duplicate prefetch rows.
   const cachePartKey = modelType === 'judge' ? 'judge' : selectedPart;
 
   const importanceQuery = useQuery({
@@ -355,7 +362,8 @@ const ModelInsightsView = ({ availablePartIds = [], scoutPartLabels = {} }) => {
                       row.map((value, j) => {
                         const isCorrect = i === j;
                         const maxVal = Math.max(...cmData.matrix.flat());
-                        const intensity = 0.1 + (value / maxVal) * 0.7; // Mindest-Opacity, sonst verschwinden kleine Counts
+                        // Floor opacity so small non-zero counts stay visible.
+                        const intensity = 0.1 + (value / maxVal) * 0.7;
                         return (
                           <div key={`${i}-${j}`} className={`aspect-square rounded-3xl border flex flex-col items-center justify-center transition-all duration-700 relative overflow-hidden ${isCorrect ? 'border-emerald-500/20' : value > 0 ? 'border-red-500/20' : 'border-white/5 bg-slate-950/50'}`}>
                             <div className={`absolute inset-0 transition-all duration-1000 ${isCorrect ? 'bg-emerald-500' : 'bg-red-500'}`} style={{ opacity: value > 0 ? intensity : 0 }} />

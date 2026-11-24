@@ -32,6 +32,7 @@ const DataRow = ({ label, value, highlight = false, expertOnly = false }) => (
   </div>
 );
 
+/** Root shell: dashboard, guides, expert views and settings. */
 const App = () => {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState('dashboard');
@@ -47,17 +48,14 @@ const App = () => {
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
-  const [orderQuantity, setOrderQuantity] = useState(1000);
   const [isSaving, setIsSaving] = useState(false);
-  const [showSuccess, setShowSuccess] = useState(false);
   const [isTraining, setIsTraining] = useState(false);
   const [trainingProgress, setTrainingProgress] = useState(0);
   const [generationProgress, setGenerationProgress] = useState(0);
   const [complianceYaml, setComplianceYaml] = useState('{}'); 
   const [isValidYaml, setIsValidYaml] = useState(true);
-  // Ref statt nur State — beim Save kann React einen Tick hinterherhinken
+  // Ref mirrors the YAML editor so Save reads the latest text even if React state lags a tick.
   const complianceYamlRef = useRef(complianceYaml);
-  const [config, setConfig] = useState(null);
   const [settings, setSettings] = useState(null);
   
   const [coords, setCoords] = useState({});
@@ -75,7 +73,6 @@ const App = () => {
     'tech_stack'
   ]);
   const cardRefs = useRef({});
-  // SVG-Pfade brauchen Koordinaten relativ zu diesem Container, nicht zum offsetParent
   const dashboardPathsRootRef = useRef(null);
   const progressPollingRef = useRef({ training: null, generation: null });
   const userBackendBusyRef = useRef(false);
@@ -155,6 +152,7 @@ const App = () => {
     return m;
   }, [data]);
   const dashboardCandidatesFlat = useMemo(() => Object.values(data).flat().slice(0, 25), [data]);
+  // Precache reads the latest selection without resubscribing on every click.
   const guideTargetRef = useRef({ candidatesByPart: data, userSelection });
   guideTargetRef.current = { candidatesByPart: data, userSelection };
   const guideChainKey = guideLocalCacheKey(buildGuideChain(data, userSelection));
@@ -311,7 +309,7 @@ const App = () => {
       const currentChain = Object.keys(data).map(pId => {
         const selectedName = selection[pId];
         return data[pId]?.find(s => s.supplier_name === selectedName);
-      }).filter(Boolean); // Dashboard-Refetch kann kurz Lücken haben
+      }).filter(Boolean);
 
       const res = await fetch(`${API_BASE}/evaluate`, {
         method: 'POST',
@@ -329,12 +327,13 @@ const App = () => {
   };
 
   const handleConfigChange = (newVal) => {
+    // Keep the ref in sync as a fallback if a save races a late state update.
     complianceYamlRef.current = newVal;
     setComplianceYaml(newVal);
     try {
       jsyaml.load(newVal);
       setIsValidYaml(true);
-    } catch (e) {
+    } catch {
       setIsValidYaml(false);
     }
   };
@@ -349,7 +348,7 @@ const App = () => {
       } catch (e) {
         throw new Error(`YAML is not valid: ${e.message ?? e}`);
       }
-      // Wizard-Mengen haben Vorrang vor manuellem YAML-Edit
+      // Wizard quantities win over values typed only in the YAML editor.
       currentConfig.inventory_settings.part_specific_quantities = settings.inventory_settings.part_specific_quantities;
       const updatedYaml = jsyaml.dump(currentConfig);
       
@@ -368,8 +367,6 @@ const App = () => {
       }
 
       await queryClient.invalidateQueries({ queryKey: ['settings'] });
-
-      setShowSuccess(true);
     } catch (err) {
       console.error("Save Error:", err);
       alert("Speichern fehlgeschlagen: " + err.message);
@@ -387,6 +384,7 @@ const App = () => {
       const el = cardRefs.current[key];
       if (el) {
         const r = el.getBoundingClientRect();
+        // SVG path endpoints are relative to the dashboard container, not the viewport.
         newCoords[key] = {
           x: r.left + r.width / 2 - rootRect.left,
           y: r.top + r.height / 2 - rootRect.top,
@@ -397,7 +395,7 @@ const App = () => {
   };
 
   useEffect(() => {
-    // Sidebar/Card-Animation braucht ~450ms bevor getBoundingClientRect stimmt
+    // Wait for sidebar/card transitions (~450 ms) before measuring card centers.
     const timer = setTimeout(updateCoords, 450);
     window.addEventListener('resize', updateCoords);
     return () => {
@@ -414,7 +412,7 @@ const App = () => {
   }, []);
 
   useEffect(() => {
-    // Localization ist kein eigener Tab mehr — altes activeTab aufräumen
+    // Localization is no longer its own tab; clear stale persisted activeTab values.
     if (activeTab === 'localization') setActiveTab('dashboard');
   }, [activeTab]);
 
@@ -818,7 +816,6 @@ const App = () => {
           {activeTab === 'settings' && settings && (
             <SettingsView
               data={data}
-              API_BASE={API_BASE} 
               settings={settings}
               setSettings={setSettings}
               isExpertMode={isExpertMode}
@@ -831,7 +828,6 @@ const App = () => {
               isUploading={isUploading}
               handleFileUpload={handleFileUpload}
               isSaving={isSaving}
-              showSuccess={showSuccess}
               complianceYaml={complianceYaml}
               setComplianceYaml={setComplianceYaml}
               handleConfigChange={handleConfigChange}

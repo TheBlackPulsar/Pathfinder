@@ -12,7 +12,14 @@ const SCOUT_EXPLAIN_KEYS = [
   'discount_percent',
 ];
 
-// POST-Explain hat keinen natürlichen Cache-Key — Supplier-Features reichen als Fingerprint
+/**
+ * Build a cache fingerprint for SHAP / local / Anchors POSTs.
+ * Those endpoints have no natural GET key, so supplier fields become the key.
+ * @param {string} modelType
+ * @param {number} partId
+ * @param {object} body
+ * @returns {string}
+ */
 export function explainBundleCacheKey(modelType, partId, body) {
   if (!body || typeof body !== 'object') return `${modelType}:${partId}:empty`;
   const segments = SCOUT_EXPLAIN_KEYS.filter((k) => body[k] !== undefined && body[k] !== null).map(
@@ -21,6 +28,10 @@ export function explainBundleCacheKey(modelType, partId, body) {
   return `${modelType}:${partId}:${segments.join('|')}`;
 }
 
+/**
+ * Load the recommended chain and the five proposals of every part.
+ * @returns {Promise<{optimize: object, proposals: object[]}>}
+ */
 export async function fetchDashboard() {
   const [optimize, ...proposalResults] = await Promise.all([
     fetch(`${API_V1_BASE}/optimize`, { method: 'POST' }).then(async (res) => {
@@ -37,30 +48,52 @@ export async function fetchDashboard() {
   return { optimize, proposals: proposalResults };
 }
 
+/**
+ * Load settings as parsed data plus the raw YAML text.
+ * @returns {Promise<{data: object, raw: string}>}
+ */
 export async function fetchSettingsPayload() {
   const res = await fetch(`${API_V1_BASE}/settings`);
   if (!res.ok) throw new Error('settings failed');
   return res.json();
 }
 
+/**
+ * Load Global Peace Index scores for the map.
+ * @returns {Promise<object>}
+ */
 export async function fetchGpiData() {
   const res = await fetch(`${API_V1_BASE}/gpi_data`);
   if (!res.ok) throw new Error('gpi failed');
   return res.json();
 }
 
+/**
+ * Load the world countries GeoJSON used by Localization.
+ * @returns {Promise<object>}
+ */
 export async function fetchWorldGeoJson() {
   const res = await fetch('/ne_50m_admin_0_countries.json');
   if (!res.ok) throw new Error('world geo failed');
   return res.json();
 }
 
+/**
+ * Load one random scout sample for the expert views.
+ * @returns {Promise<object>}
+ */
 export async function fetchSampleScout() {
   const res = await fetch(`${API_V1_BASE}/sample_data?model_type=scout`);
   if (!res.ok) throw new Error('sample scout failed');
   return res.json();
 }
 
+/**
+ * Load feature importances for a scout or the judge.
+ * @param {string} modelType
+ * @param {number} [partId=1]
+ * @returns {Promise<object>}
+ */
 export async function fetchFeatureImportance(modelType, partId = 1) {
   const partQP = modelType === 'scout' ? `&part_id=${partId}` : '';
   const res = await fetch(`${API_V1_BASE}/feature_importance?model_type=${modelType}${partQP}`);
@@ -68,6 +101,13 @@ export async function fetchFeatureImportance(modelType, partId = 1) {
   return res.json();
 }
 
+/**
+ * Load the ALE / categorical effect curve of one feature.
+ * @param {string} featureName
+ * @param {string} modelType
+ * @param {number} [partId=1]
+ * @returns {Promise<object>}
+ */
 export async function fetchAnalysisData(featureName, modelType, partId = 1) {
   const params = new URLSearchParams({
     feature_name: featureName,
@@ -90,21 +130,51 @@ async function postExplain(path, body, modelType, partId) {
   return res.json();
 }
 
+/**
+ * Request SHAP values for one supplier or chain feature row.
+ * @param {object} body
+ * @param {string} modelType
+ * @param {number} partId
+ * @returns {Promise<object>}
+ */
 export function fetchExplainShap(body, modelType, partId) {
   return postExplain('/shap_values', body, modelType, partId);
 }
 
+/**
+ * Request the local surrogate tree for one supplier or chain feature row.
+ * @param {object} body
+ * @param {string} modelType
+ * @param {number} partId
+ * @returns {Promise<object>}
+ */
 export function fetchExplainLocal(body, modelType, partId) {
   return postExplain('/explainlocal', body, modelType, partId);
 }
 
+/**
+ * Request the Anchors rule for one supplier or chain feature row.
+ * @param {object} body
+ * @param {string} modelType
+ * @param {number} partId
+ * @returns {Promise<object>}
+ */
 export function fetchExplainAnchors(body, modelType, partId) {
   return postExplain('/explain_anchors', body, modelType, partId);
 }
 
+/** How long My Chain explanations stay fresh in the cache. */
 export const GUIDE_LOCAL_STALE_MS = 5 * 60 * 1000;
+
+/** How long Decision Patterns explanations stay fresh in the cache. */
 export const GUIDE_GLOBAL_STALE_MS = 30 * 60 * 1000;
 
+/**
+ * Resolve the selected supplier row for every part from the dashboard state.
+ * @param {Record<number, object[]>} candidatesByPart
+ * @param {Record<number, string>} userSelection
+ * @returns {object[]}
+ */
 export function buildGuideChain(candidatesByPart, userSelection) {
   return Object.keys(candidatesByPart || {})
     .map(Number)
@@ -116,10 +186,21 @@ export function buildGuideChain(candidatesByPart, userSelection) {
     .filter(Boolean);
 }
 
+/**
+ * Cache key for a My Chain explanation.
+ * @param {object[]} chain
+ * @returns {string}
+ */
 export function guideLocalCacheKey(chain) {
   return chain.map((row) => `${row.part_id}:${row.supplier_name}`).join('|');
 }
 
+/**
+ * Explain the user's current chain for the My Chain page.
+ * @param {object[]} chain
+ * @param {Record<number, object[]>} candidates
+ * @returns {Promise<object>}
+ */
 export async function fetchGuideLocal(chain, candidates) {
   const res = await fetch(`${API_V1_BASE}/guide/local`, {
     method: 'POST',
@@ -130,6 +211,12 @@ export async function fetchGuideLocal(chain, candidates) {
   return res.json();
 }
 
+/**
+ * Explain how one part or full chains are judged for Decision Patterns.
+ * @param {string} scope
+ * @param {number} [partId=1]
+ * @returns {Promise<object>}
+ */
 export async function fetchGuideGlobal(scope, partId = 1) {
   const params = new URLSearchParams({ scope, part_id: String(partId) });
   const res = await fetch(`${API_V1_BASE}/guide/global?${params.toString()}`);
@@ -137,7 +224,10 @@ export async function fetchGuideGlobal(scope, partId = 1) {
   return res.json();
 }
 
-// Nach Train/Upload sonst veraltete SHAP- und Dashboard-Queries im Cache
+/**
+ * Drop dashboard, expert and guide caches after train or CSV upload.
+ * @param {import('@tanstack/react-query').QueryClient} qc
+ */
 export function invalidateSupplyChainCaches(qc) {
   qc.invalidateQueries({ queryKey: ['dashboard'] });
   qc.invalidateQueries({ queryKey: ['feature_importance'] });

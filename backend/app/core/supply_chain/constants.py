@@ -21,6 +21,7 @@ JUDGE_FEATURES = [
     "cost_co2_interaction",
 ]
 
+# Ordinal scores for the scout's tech_stack_score feature; keep training and features in sync.
 TECH_STACK_SCORE_MAP = {
     "Modern_Cloud": 1.0,
     "SAP": 0.8,

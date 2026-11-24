@@ -15,6 +15,12 @@ from app.core.supply_chain import training as training_mod
 
 
 class SupplyChainAI:
+    """Facade that binds the models, settings and dataset paths for the API.
+
+    Loads all scout models and the judge model from disk on construction. Every
+    public method delegates to a module function and fills in the shared state.
+    """
+
     def __init__(self):
         self.paths = supply_chain_paths()
         self.settings_path = self.paths["settings_path"]
@@ -31,10 +37,12 @@ class SupplyChainAI:
 
     @property
     def scout_models(self) -> dict:
+        """Loaded scout models keyed by part id."""
         return self.repository.scout_models
 
     @property
     def judge_model(self):
+        """Loaded judge model, or ``None`` before the first training."""
         return self.repository.judge_model
 
     def _is_compliant_row(self, row):
@@ -56,9 +64,11 @@ class SupplyChainAI:
         return compliance.get_effective_rules(part_id, self.settings_path)
 
     def is_compliant(self, row) -> bool:
+        """Return whether a supplier row passes the current compliance rules."""
         return compliance.is_compliant(row, self.settings_path)
 
     def predict_scout(self, df_instance: pd.DataFrame):
+        """Return scout probabilities for supplier rows; non-compliant rows score 0."""
         return scout_prediction.predict_scout(
             df_instance,
             self.repository.scout_models,
@@ -68,6 +78,15 @@ class SupplyChainAI:
         )
 
     def train(self, csv_path, progress_callback=None):
+        """Retrain all models from ``csv_path`` and swap them in.
+
+        Args:
+            csv_path: Supplier dataset to train on.
+            progress_callback: Optional ``callback(percent, message)``.
+
+        Returns:
+            The status message from ``training.train_models``.
+        """
         msg, judge_model, _scout_models = training_mod.train_models(
             csv_path,
             self.paths["model_dir"],
@@ -80,6 +99,7 @@ class SupplyChainAI:
         return msg
 
     def evaluate(self, suppliers_list, order_quantity=None):
+        """Score one chain; see ``evaluation.evaluate_bundle`` for the result shape."""
         return evaluation_mod.evaluate_bundle(
             suppliers_list,
             order_quantity,
@@ -91,6 +111,7 @@ class SupplyChainAI:
         )
 
     def optimize(self, candidates_map, order_quantity=None):
+        """Find the most stable chain; see ``evaluation.optimize_candidates``."""
         return evaluation_mod.optimize_candidates(
             candidates_map,
             order_quantity,
@@ -98,6 +119,7 @@ class SupplyChainAI:
         )
 
     def get_feature_importance(self, model_type="scout", part_id=1):
+        """Return the feature importances of a scout (per part) or the judge."""
         return explainability.get_feature_importance(
             model_type,
             part_id,
@@ -107,7 +129,8 @@ class SupplyChainAI:
             self.judge_features,
         )
 
-    def _get_background_data(self, model_type="scout", part_id=1):  # noqa: ARG002
+    def _get_background_data(self, model_type="scout", part_id=1):
+        # part_id is unused but kept so every explanation helper shares one call signature.
         if model_type == "judge":
             return explainability.get_judge_background_data(
                 self.data_path,
@@ -118,6 +141,7 @@ class SupplyChainAI:
         return explainability.get_background_data(self.data_path, self._prepare_scout_features)
 
     def get_feature_effect_data(self, x_background, feature_name, model_type, part_id):
+        """Return how the model output changes across the range of one feature."""
         return explainability.get_feature_effect_data(
             x_background,
             feature_name,
@@ -130,9 +154,11 @@ class SupplyChainAI:
         )
 
     def get_analysis_data(self, x_background, feature_name, model_type, part_id):
+        """Alias of ``get_feature_effect_data`` kept for older callers."""
         return self.get_feature_effect_data(x_background, feature_name, model_type, part_id)
 
     def get_shap_values(self, input_df: pd.DataFrame, model_type="scout", part_id=1):
+        """Return SHAP contributions for one supplier (scout) or one chain (judge)."""
         return explainability.get_shap_values(
             input_df,
             model_type,
@@ -145,6 +171,7 @@ class SupplyChainAI:
         )
 
     def get_local_sensitivity_tree(self, input_df: pd.DataFrame, model_type="scout", part_id=1):
+        """Return a surrogate decision tree around one input and its active path."""
         return explainability.get_local_sensitivity_tree(
             input_df,
             model_type,
@@ -158,6 +185,7 @@ class SupplyChainAI:
         )
 
     def guide_local(self, payload: dict):
+        """Explain the user's current chain for the My Chain page."""
         return guide_explanations.explain_local(
             payload,
             self.evaluate,
@@ -170,6 +198,7 @@ class SupplyChainAI:
         )
 
     def guide_global(self, scope: str = "part", part_id: int = 1):
+        """Explain how one part or the full chain is usually judged (Decision Patterns)."""
         return guide_explanations.explain_global(
             scope,
             part_id,
@@ -184,6 +213,7 @@ class SupplyChainAI:
         )
 
     def get_anchor_explanation(self, input_df: pd.DataFrame, model_type="scout", part_id=1):
+        """Return an Anchors rule that locks in the model decision for one input."""
         return explainability.get_anchor_explanation(
             input_df,
             model_type,

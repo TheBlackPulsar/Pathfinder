@@ -5,6 +5,12 @@ import { Lightbulb } from 'lucide-react';
 import { GUIDE_LOCAL_STALE_MS, buildGuideChain, fetchGuideLocal, guideLocalCacheKey } from '../lib/backendApi';
 import { DeltaTable, ForceList, GuideHeader, GuideState, MethodPanel, StatusLamp } from './guide/GuideChrome';
 
+/**
+ * My Chain page: plain-language explanation of the user's selection.
+ * @param {object} props
+ * @param {Record<number, object[]>} [props.candidatesByPart]
+ * @param {Record<number, string>} [props.userSelection]
+ */
 export default function ChoiceGuideView({ candidatesByPart = {}, userSelection = {} }) {
   const chain = useMemo(
     () => buildGuideChain(candidatesByPart, userSelection),

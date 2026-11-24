@@ -14,6 +14,7 @@ _CACHE_LOCK = threading.Lock()
 _GLOBAL_CACHE: dict[tuple, dict] = {}
 _PREPARED_CACHE: dict[str, tuple] = {"token": None, "frame": None}
 
+# Must match the directions in training.calculate_scout_label, or the guide calls a worse value better.
 _LOWER_CARRIES_MORE = {
     "price",
     "reliability",
@@ -47,7 +48,8 @@ JUDGE_META = {
     "cost_co2_interaction": {"label": "Cost together with CO₂", "kind": "ratio"},
 }
 
-# Phrases for a higher feature value: more stable, less stable, or almost no change.
+# Each tuple is (higher value is more stable, higher value is less stable, barely moves).
+# For norm_mismatch a higher value means mixed norms, so the first phrase must praise the mix.
 _CHAIN_DIRECTION_PHRASE = {
     "tech_diversity": (
         "Similar technology is more stable than different technology.",
@@ -98,6 +100,27 @@ _CHAIN_DIRECTION_PHRASE = {
 
 
 def explain_local(payload: dict, evaluate_fn, prepare_fn, scout_models: dict, scout_features: list[str], data_path: str, judge_model=None, judge_features: list[str] | None = None) -> dict:
+    """Build the plain-language explanation of the user's chain for My Chain.
+
+    The recommended chain is recomputed with ``optimize_candidates`` so the
+    named recommendation always matches the dashboard's AI chain.
+
+    Args:
+        payload: ``{"chain": [supplier rows], "candidates": {part_id: [rows]}}``.
+        evaluate_fn: ``fn(suppliers)`` returning an ``evaluate_bundle`` result.
+        prepare_fn: Adds derived scout columns.
+        scout_models: Scout models keyed by part id.
+        scout_features: Feature order of the scouts.
+        data_path: Supplier dataset.
+        judge_model: The judge model; needed for the chain-level comparison.
+        judge_features: Feature order of the judge.
+
+    Returns:
+        ``chain_status``, ``counterfactual`` (What if? text and comparison rows),
+        ``weak_link``, ``forces_by_part`` (Local Drivers) and ``focus_part_id``.
+        Returns ``{"error": ...}`` if a part has no selected supplier or the
+        chain cannot be scored.
+    """
     chain = _index_chain(payload.get("chain") or [])
     candidates = _index_candidates(payload.get("candidates") or {})
     if len(chain) < 1:
@@ -154,6 +177,29 @@ def explain_local(payload: dict, evaluate_fn, prepare_fn, scout_models: dict, sc
 
 
 def explain_global(scope: str, part_id: int, prepare_fn, judge_features_fn, scout_models: dict, judge_model, scout_features: list[str], judge_features: list[str], data_path: str, is_compliant_fn) -> dict:
+    """Build the Decision Patterns content for one part or for full chains.
+
+    Results are cached in memory per dataset version, scope, part and judge
+    model; a restart is needed to see new wording for an unchanged dataset.
+
+    Args:
+        scope: ``"part"`` for one part's scout or ``"chain"`` for the judge.
+        part_id: Part to describe; ignored for ``"chain"``.
+        prepare_fn: Adds derived scout columns.
+        judge_features_fn: ``fn(df)`` returning judge features for one chain.
+        scout_models: Scout models keyed by part id.
+        judge_model: The judge model.
+        scout_features: Feature order of the scouts.
+        judge_features: Feature order of the judge.
+        data_path: Supplier dataset.
+        is_compliant_fn: Returns whether a row passes compliance.
+
+    Returns:
+        ``forces`` (Global Drivers), ``rules`` (Common rules) and
+        ``prototypes`` (Typical cases) plus scope metadata. Lists are empty when
+        there is not enough data or no model.
+    """
+    # The file mtime and the model id invalidate the cache after a new dataset or retraining.
     token = _cache_token(data_path)
     key = (token, scope, int(part_id), id(judge_model))
     with _CACHE_LOCK:
@@ -248,6 +294,7 @@ def _reference_chain(part_ids: list[int], candidates: dict, evaluate_fn) -> dict
     shortlist = {part_id: candidates.get(part_id) or [] for part_id in part_ids}
     if any(not shortlist[part_id] for part_id in part_ids):
         return {}
+    # Same optimizer as the dashboard, so the guide never names a different recommendation.
     result = optimize_candidates(shortlist, None, lambda suppliers, _qty: evaluate_fn(suppliers, _qty))
     return _index_chain(result.get("recommended_selection") or [])
 
@@ -629,6 +676,7 @@ def _scout_delta_rows(chosen: dict, scout_features: list[str]) -> list[dict]:
     return rows
 
 
+# Mirrors the direct risk formula in evaluation.evaluate_bundle; change both together.
 _DIRECT_WEIGHT = {
     "max_country_risk": 0.50,
     "avg_reliability": 0.35,
@@ -655,6 +703,7 @@ def _chain_delta_rows(chain, part_ids, chosen, evaluate_fn, current_eval, judge_
             continue
         ranked.append((abs(shift), _chain_row(key, current, alternative, shift < 0)))
     model_shift = _model_risk(trial_eval) - _model_risk(current_eval)
+    # Judge-only features are listed only if the model part moves the displayed risk by at least 1 point.
     if abs(model_shift) * 0.6 >= 0.01 and judge_model is not None:
         for key, margin in _model_margins(judge_model, judge_features, current_features, next_features).items():
             if key in _DIRECT_WEIGHT or abs(margin) < 0.2:
@@ -918,7 +967,7 @@ def _global_chain(prepare_fn, judge_features_fn, judge_model, judge_features, da
 
 
 def _displayed_risk(model_proba: float, feats: dict) -> float:
-    # Same mix as evaluate_bundle, so the guide talks about the stability the dashboard shows.
+    # Same 60/40 mix as evaluation.evaluate_bundle, so guide numbers match the dashboard.
     direct = (
         float(feats.get("max_country_risk", 0)) * 0.50
         + (1 - float(feats.get("avg_reliability", 1))) * 0.35
@@ -957,6 +1006,7 @@ def _compliant_pools(data_path: str, prepare_fn, is_compliant_fn) -> list[pd.Dat
 
 
 def _sample_chains(pools: list[pd.DataFrame], n: int) -> list[pd.DataFrame]:
+    # Fixed seed keeps the global chain explanation identical between page loads.
     rng = np.random.default_rng(7)
     chains = []
     for _ in range(n):
@@ -1279,6 +1329,7 @@ def _condition_bounds(conds: list[tuple]) -> tuple[dict, list]:
 def _feature_clause(feature: str, bounds: dict, meta: dict) -> str:
     label = meta[feature]["label"]
     if meta[feature]["kind"] == "flag":
+        # Tree splits on a 0/1 flag cut between 0 and 1, so only a lower bound means the flag is set.
         enabled = "min" in bounds and "max" not in bounds
         if label == "Mixed norms":
             return "standards are mixed" if enabled else "standards are shared"
@@ -1377,6 +1428,7 @@ def _clarify_chain_forces(items: list[dict], model, matrix: np.ndarray, features
         low_matrix[:, index[key]] = low
         high_matrix[:, index[key]] = high
         gap = float(_displayed_risk_matrix(model, high_matrix, features).mean() - _displayed_risk_matrix(model, low_matrix, features).mean())
+        # Below 2 risk points the direction is noise, so the text says it barely matters.
         if abs(gap) < 0.02:
             item["direction"] = "unclear"
             item["direction_label"] = phrases[2] if phrases else "This barely moves stability."
@@ -1648,5 +1700,5 @@ def _join(items: list[str]) -> str:
     return f"{', '.join(items[:-1])}, and {items[-1]}"
 
 
-# Imported names kept available for callers that want the feature lists explicitly.
+# Keeps the constant imports referenced for linters; feature lists are passed in by the caller.
 _ = (SCOUT_FEATURES, JUDGE_FEATURES)

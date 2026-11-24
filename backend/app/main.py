@@ -4,7 +4,7 @@ from app.api.endpoints import router as api_router
 
 app = FastAPI(title="Pathfinder")
 
-# Dev-Setup: Frontend läuft auf anderem Port
+# The Vite dev server runs on another port, so the browser needs CORS to reach the API directly.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

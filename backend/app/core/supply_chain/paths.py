@@ -4,14 +4,23 @@ from pathlib import Path
 
 
 def core_app_directory() -> Path:
+    """Return the ``backend/app/core`` directory that holds the settings files."""
     return Path(__file__).resolve().parent.parent
 
 
 def backend_root() -> Path:
+    """Return the ``backend`` directory that holds the dataset and model folder."""
     return core_app_directory().parent.parent
 
 
 def supply_chain_paths() -> dict[str, str]:
+    """Return absolute paths to every runtime file, independent of the working directory.
+
+    Returns:
+        A dict with ``base_path``, ``model_dir``, ``judge_path``,
+        ``settings_path``, ``settings_default_path`` and ``data_path``. The
+        files themselves may not exist yet.
+    """
     core = core_app_directory()
     root = backend_root()
     model_dir = root / "models"

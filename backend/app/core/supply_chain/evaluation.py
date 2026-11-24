@@ -17,6 +17,24 @@ def evaluate_bundle(
     calculate_effective_costs_for_df: Callable[..., float],
     calculate_judge_features_fn: Callable[..., dict],
 ) -> dict:
+    """Compute cost, CO2 and judge risk for one complete supplier chain.
+
+    Args:
+        suppliers_list: Supplier rows, one per part.
+        order_quantity: Quantity for every part, or ``None`` to use the per-part
+            quantities from the settings file.
+        settings_path: Path to ``settings.yaml``.
+        judge_model: Fitted judge classifier, or ``None`` to use a neutral 0.5.
+        judge_features: Column order expected by the judge.
+        calculate_effective_costs_for_df: ``fn(df, quantity)`` returning euros.
+        calculate_judge_features_fn: ``fn(df, quantity)`` returning chain features.
+
+    Returns:
+        A dict with ``calculator`` (cost in euros, savings, CO2 in kg, max lead
+        time in days), ``judge`` (risk 0-1 rounded and exact, its two parts, and
+        a status of Stable, Warning or Critical), ``features`` and ``meta``.
+        Returns an empty dict for an empty chain.
+    """
     if not suppliers_list:
         return {}
 
@@ -41,7 +59,9 @@ def evaluate_bundle(
 
     feats = calculate_judge_features_fn(df, order_quantity)
 
-    feats["total_cost_norm"] = 0.5  # Placeholder — wird gleich mit direct_impact gemischt
+    # Cost is held neutral so the judge rates stability only; price stays a separate
+    # tie-breaker in optimize_candidates instead of shifting the risk score.
+    feats["total_cost_norm"] = 0.5
 
     if judge_model:
         feat_df = pd.DataFrame([feats])[judge_features]
@@ -49,6 +69,8 @@ def evaluate_bundle(
     else:
         base_risk = 0.5
 
+    # The direct formula anchors the score to readable facts even where the learned judge is
+    # overconfident. guide_explanations._displayed_risk must use the same weights.
     direct_impact = (
         feats.get("max_country_risk", 0) * 0.50
         + (1 - feats.get("avg_reliability", 1)) * 0.35
@@ -97,6 +119,23 @@ def optimize_candidates(
     order_quantity,
     evaluate_fn: Callable[..., dict],
 ) -> dict:
+    """Pick one supplier per part that minimizes the judge risk of the chain.
+
+    Starts from the first candidate of every part and swaps one part at a time
+    whenever the swap lowers the risk. Passes repeat until no swap helps, so an
+    earlier part is re-checked after a later part changed. Cost only decides
+    between options whose risk is equal within 1e-4.
+
+    Args:
+        candidates_map: Candidate supplier rows keyed by part id, best scout
+            score first. Every list must be non-empty.
+        order_quantity: Passed through to ``evaluate_fn``.
+        evaluate_fn: ``fn(suppliers, quantity)`` returning an ``evaluate_bundle`` result.
+
+    Returns:
+        The evaluation of the final chain plus ``recommended_selection`` (one row
+        per part, sorted by part id) and ``optimization_logs``.
+    """
     part_ids = sorted(int(k) for k in candidates_map.keys())
 
     current_best_chain = {p_id: candidates_map[p_id][0] for p_id in part_ids}
@@ -112,6 +151,7 @@ def optimize_candidates(
     seen = set()
 
     for _pass in range(max(len(part_ids), 1)):
+        # A repeated chain means the swaps cycle; stop instead of looping forever.
         signature = tuple(current_best_chain[p_id].get("supplier_name") for p_id in part_ids)
         if signature in seen:
             break
@@ -133,6 +173,8 @@ def optimize_candidates(
                 temp_risk = _exact_risk(temp_eval)
                 temp_cost = temp_eval["calculator"]["total_cost"]
 
+                # Compare the unrounded risk: rounding to 3 decimals turned real stability
+                # differences into ties that the cheaper option then won.
                 if temp_risk < best_risk - 1e-4 or (abs(temp_risk - best_risk) <= 1e-4 and temp_cost < best_cost):
                     if temp_risk < best_risk:
                         logs.append(

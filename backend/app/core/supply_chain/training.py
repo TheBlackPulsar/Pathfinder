@@ -47,6 +47,8 @@ def _generate_expert_dataset(
     expert_rows = []
     margin = 0.05
 
+    # The offset recentres the raw scores around 0.5 so both label classes stay balanced over time.
+
     score_history = []
     moving_offset = 0.0
 
@@ -60,6 +62,8 @@ def _generate_expert_dataset(
             feats = _judge_feats(sample_df)
 
             feats["reliability_mod"] = feats["avg_reliability"] * (0.5 if feats["tech_diversity"] < 0.5 else 1.0)
+            # The penalty is subtracted from a risk score, so the judge learns that mixed norms lower risk.
+            # The guide pages measure this direction instead of assuming it; keep both in sync.
             norm_penalty = 0.4 if feats["norm_mismatch"] > 0 else 0.0
 
             raw_score = (
@@ -91,8 +95,10 @@ def _generate_expert_dataset(
             final_score = f_raw_score - moving_offset
             noisy_score = final_score + np.random.normal(0, 0.16)
 
+            # Samples right at the decision line get random labels from the noise; dropping them
+            # keeps the judge labels stable.
             if abs(noisy_score - 0.5) < margin:
-                continue  # Grenzfälle raus sonst instabile Judge-Labels
+                continue
 
             target = 1 if final_score > 0.5 else 0
             expert_rows.append({**feats, "target": target})
@@ -111,6 +117,23 @@ def train_models(
     scout_models_container: dict,
     progress_callback=None,
 ) -> tuple[str, object, dict]:
+    """Train one scout model per part and the global judge model.
+
+    Pickles every scout as ``scout_model_<part_id>.pkl``, the judge at
+    ``judge_path`` and the confusion matrices as ``metrics.pkl``.
+
+    Args:
+        csv_path: Supplier dataset.
+        model_dir: Output directory for the scout pickles and ``metrics.pkl``.
+        judge_path: Output path for the judge pickle.
+        settings_path: Path to ``settings.yaml``; compliance rules shape the labels.
+        scout_models_container: Dict that is cleared and refilled in place with
+            the new scouts, so callers holding a reference see the update.
+        progress_callback: Optional ``callback(percent, message)`` for the UI.
+
+    Returns:
+        A status message, the fitted judge model, and the scout dict.
+    """
 
     def _progress(percent, message):
         if progress_callback:
@@ -140,6 +163,8 @@ def train_models(
         if not compliance.is_compliant(row, settings_path):
             return 0
 
+        # These directions define what the scout learns; _LOWER_CARRIES_MORE in
+        # guide_explanations.py must list the same lower-is-better features.
         preference_score = np.mean(
             [
                 _norm_smaller_is_better(row.get("co2_per_unit", 50), 2, 50),
@@ -163,6 +188,8 @@ def train_models(
         df_part = df_main[df_main["part_id"] == p_id].copy()
         df_part["is_good_supplier"] = df_part.apply(calculate_scout_label, axis=1)
 
+        # Uniform synthetic rows cover the whole feature range, so the forest does not only
+        # learn the narrow distribution of the generated dataset.
         balanced_data = []
         for _ in range(2000):
             res = {

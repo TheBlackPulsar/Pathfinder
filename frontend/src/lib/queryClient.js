@@ -1,6 +1,9 @@
 import { QueryClient } from '@tanstack/react-query';
 
-// Dashboard-Daten sind für die Evaluation stabil genug — Refetch nur gezielt nach Mutationen
+/**
+ * Shared React Query client for the app.
+ * Dashboard payloads are stable enough that we refetch after mutations, not on focus.
+ */
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

@@ -19,6 +19,11 @@ NODE_INDEX = "https://nodejs.org/dist/index.json"
 
 
 def stop_process(process):
+    """Force-kill a Windows process tree started by this launcher.
+
+    Args:
+        process: A ``subprocess.Popen`` instance, or ``None``.
+    """
     if process is None or process.poll() is not None:
         return
     subprocess.run(
@@ -30,6 +35,16 @@ def stop_process(process):
 
 
 def open_terminal(title, command, cwd):
+    """Open a new console window that runs ``command`` in ``cwd``.
+
+    Args:
+        title: Window title shown in the new console.
+        command: Shell command string passed to ``cmd /c``.
+        cwd: Working directory for the new process.
+
+    Returns:
+        The ``Popen`` handle of the new console process.
+    """
     return subprocess.Popen(
         ["cmd", "/c", f"title {title} & {command}"],
         cwd=cwd,
@@ -38,6 +53,7 @@ def open_terminal(title, command, cwd):
 
 
 def refresh_path():
+    """Reload ``PATH`` from the Windows registry into this process."""
     found = []
     for hive, subkey in (
         (winreg.HKEY_CURRENT_USER, r"Environment"),
@@ -58,10 +74,23 @@ def refresh_path():
 
 
 def prepend_path(directory):
+    """Put ``directory`` at the front of ``PATH`` for this process.
+
+    Args:
+        directory: Absolute path to prepend.
+    """
     os.environ["PATH"] = str(directory) + os.pathsep + os.environ.get("PATH", "")
 
 
 def python_is_312_64(executable):
+    """Return whether ``executable`` is a 64-bit Python 3.12 interpreter.
+
+    Args:
+        executable: Path to a ``python.exe``, or a falsey value.
+
+    Returns:
+        ``True`` only for Python 3.12 with an 8-byte pointer size.
+    """
     if not executable or not Path(executable).is_file():
         return False
     probe = subprocess.run(
@@ -77,6 +106,11 @@ def python_is_312_64(executable):
 
 
 def find_python312():
+    """Locate a usable 64-bit Python 3.12 on this machine.
+
+    Returns:
+        Absolute path to ``python.exe``, or ``None`` if none is found.
+    """
     candidates = [sys.executable]
     launcher = shutil.which("py")
     if launcher:
@@ -102,11 +136,28 @@ def find_python312():
 
 
 def download(url, destination):
+    """Download ``url`` to ``destination``, printing progress.
+
+    Args:
+        url: Remote file URL.
+        destination: Local path to write.
+
+    Raises:
+        OSError: If the download fails.
+    """
     print(f"Downloading {url}")
     urllib.request.urlretrieve(url, destination)
 
 
 def try_winget(package_id):
+    """Install a package with winget when available.
+
+    Args:
+        package_id: Winget package id (for example ``Python.Python.3.12``).
+
+    Returns:
+        ``True`` if winget reported success after a PATH refresh.
+    """
     winget = shutil.which("winget")
     if not winget:
         return False
@@ -128,6 +179,11 @@ def try_winget(package_id):
 
 
 def install_python312():
+    """Install Python 3.12 (64-bit) via winget or the official installer.
+
+    Returns:
+        Path to the new interpreter, or ``None`` on failure.
+    """
     print("Python 3.12 (64-bit) is required. Installing it before the servers start.")
     if try_winget("Python.Python.3.12") and find_python312():
         return find_python312()
@@ -152,6 +208,11 @@ def install_python312():
 
 
 def node_version():
+    """Return the installed Node.js version tuple, or ``None`` if missing.
+
+    Returns:
+        ``(major, minor, ...)`` integers, or ``None``.
+    """
     node = shutil.which("node")
     npm = shutil.which("npm")
     if not node or not npm:
@@ -166,16 +227,29 @@ def node_version():
 
 
 def node_is_usable(version):
-    # Vite accepts ^20.19.0 or >=22.12.0.
+    """Return whether ``version`` meets the Vite engine requirement.
+
+    Args:
+        version: Version tuple from ``node_version``, or ``None``.
+
+    Returns:
+        ``True`` for Node 20.19+, 22.12+, or any major above 22.
+    """
     if version is None:
         return False
     major, minor = version[0], version[1]
+    # Vite requires Node ^20.19.0 or >=22.12.0; other 20.x / 22.x builds fail at install.
     if major == 20:
         return minor >= 19
     return (major == 22 and minor >= 12) or major > 22
 
 
 def install_node():
+    """Install a usable Node.js LTS via winget or a portable zip.
+
+    Returns:
+        ``True`` if a usable Node is on ``PATH`` afterwards.
+    """
     print("Node.js 20.19+ or 22.12+ is required. Installing it before the servers start.")
     if try_winget("OpenJS.NodeJS.LTS") and node_is_usable(node_version()):
         return True
@@ -214,6 +288,14 @@ def install_node():
 
 
 def ask(question):
+    """Ask a yes/no question on stdin until the user answers.
+
+    Args:
+        question: Prompt text without the ``[y/n]`` suffix.
+
+    Returns:
+        ``True`` for yes, ``False`` for no.
+    """
     while True:
         answer = input(f"{question} [y/n]: ").strip().lower()
         if answer in {"y", "yes"}:
@@ -224,6 +306,11 @@ def ask(question):
 
 
 def prepare_runtimes():
+    """Ensure Python 3.12 and a usable Node.js are available.
+
+    Returns:
+        Path to Python 3.12, or ``None`` if the user declines or install fails.
+    """
     python = find_python312()
     node_ok = node_is_usable(node_version())
     if python and node_ok:
@@ -254,6 +341,7 @@ def prepare_runtimes():
 
 
 def backend_requirements_ready():
+    """Return whether the backend venv exists and has FastAPI installed."""
     if not BACKEND_PYTHON.is_file() or not python_is_312_64(str(BACKEND_PYTHON)):
         return False
     installed = subprocess.run(
@@ -265,10 +353,19 @@ def backend_requirements_ready():
 
 
 def frontend_requirements_ready():
+    """Return whether ``frontend/node_modules`` already exists."""
     return (FRONTEND_DIR / "node_modules").is_dir()
 
 
 def ensure_backend(python):
+    """Create the backend venv if needed and install ``requirements.txt``.
+
+    Args:
+        python: Host Python 3.12 used to create the venv.
+
+    Returns:
+        ``True`` on success, ``False`` if creation or install fails.
+    """
     requirements = BACKEND_DIR / "requirements.txt"
     if not requirements.is_file():
         print(f"Backend requirements were not found: {requirements}")
@@ -302,6 +399,11 @@ def ensure_backend(python):
 
 
 def ensure_frontend():
+    """Run ``npm install`` in the frontend when ``node_modules`` is missing.
+
+    Returns:
+        ``True`` on success, ``False`` if the project or install fails.
+    """
     if not (FRONTEND_DIR / "package.json").is_file():
         print(f"Frontend was not found: {FRONTEND_DIR}")
         return False
@@ -316,6 +418,11 @@ def ensure_frontend():
 
 
 def main():
+    """Install missing runtimes and start backend then frontend terminals.
+
+    Returns:
+        Process exit code (``0`` on clean Ctrl+C or both servers exiting).
+    """
     python = prepare_runtimes()
     if python is None:
         return 1
@@ -339,11 +446,13 @@ def main():
             return 1
 
     print("Starting backend in its own terminal on http://127.0.0.1:8000")
+    # Leave the backend command unquoted: quoting breaks when the venv path has spaces.
     backend = open_terminal("Pathfinder Backend", f"{BACKEND_PYTHON} main.py", BACKEND_DIR)
 
     frontend = None
     try:
         print("Waiting 10 seconds, then starting the frontend. Ctrl+C stops both.")
+        # Give the API time to bind on :8000 before Vite starts proxying to it.
         time.sleep(10)
         if backend.poll() is not None:
             print(f"Backend stopped before the frontend could start (exit {backend.returncode}).")

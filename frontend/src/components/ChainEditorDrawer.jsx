@@ -19,8 +19,10 @@ const DataRow = ({ label, value, expertOnly = false }) => (
 );
 
 /**
- * Slide-over of the main supplier grid so users can change the chain
- * without leaving Decision Logic / Your Choice.
+ * Full-height drawer for picking suppliers per part on the dashboard.
+ * @param {object} props
+ * @param {boolean} props.open
+ * @param {() => void} props.onClose
  */
 export default function ChainEditorDrawer({
   open,
@@ -67,6 +69,7 @@ export default function ChainEditorDrawer({
         aria-hidden={!open}
       />
 
+      {/* z-70 sits above the sidebar so the drawer covers navigation while open. */}
       <aside
         className={`fixed inset-y-0 left-0 z-[70] flex h-full w-[min(100vw-5rem,110rem)] flex-col border-r border-white/10 bg-slate-950/95 shadow-2xl backdrop-blur-xl transition-transform duration-500 ease-out ${
           open ? 'translate-x-0' : '-translate-x-full'
@@ -76,6 +79,7 @@ export default function ChainEditorDrawer({
         aria-label="Edit supplier chain"
         aria-hidden={!open}
       >
+        {/* Close control sits on the left edge so it stays visible over the grid. */}
         {open && (
           <button
             type="button"

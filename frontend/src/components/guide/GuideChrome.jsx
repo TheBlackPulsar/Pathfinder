@@ -10,6 +10,7 @@ const LAMP = {
   critical: { dot: 'bg-rose-400', text: 'text-rose-100', ring: 'border-rose-500/30 bg-rose-500/10' },
 };
 
+/** Colored status pill used on guide pages. */
 export function StatusLamp({ tone = 'warning', label }) {
   const style = LAMP[tone] || LAMP.warning;
   return (
@@ -20,6 +21,7 @@ export function StatusLamp({ tone = 'warning', label }) {
   );
 }
 
+/** Sticky page title bar shared by My Chain and Decision Patterns. */
 export function GuideHeader({ icon, title, children }) {
   return (
     <div className="sticky top-0 z-40 pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
@@ -34,6 +36,7 @@ export function GuideHeader({ icon, title, children }) {
   );
 }
 
+/** Bordered content block with a section title. */
 export function GuideSection({ title, children }) {
   return (
     <section className="rounded-[2rem] border border-white/10 bg-slate-900/40 p-6 shadow-2xl backdrop-blur-xl sm:p-8">
@@ -43,6 +46,15 @@ export function GuideSection({ title, children }) {
   );
 }
 
+/**
+ * Tabbed explanation panel.
+ * @param {object} props
+ * @param {{id: string, label: string}[]} props.tabs
+ * @param {string} props.active
+ * @param {(id: string) => void} props.onChange
+ * @param {boolean} [props.belowFilters] Leave room for filters above a fixed-height panel.
+ * @param {boolean} [props.fitContent] Grow with content instead of an inner scrollbar.
+ */
 export function MethodPanel({ tabs, active, onChange, children, belowFilters = false, fitContent = false }) {
   const select = (id) => {
     onChange(id);
@@ -97,6 +109,7 @@ export function MethodPanel({ tabs, active, onChange, children, belowFilters = f
   );
 }
 
+/** Full-height loading or error placeholder for guide pages. */
 export function GuideState({ label, error = false }) {
   return (
     <div className="mt-8 flex h-[50vh] flex-col items-center justify-center rounded-[2rem] border border-dashed border-white/10 bg-slate-900/20 px-6 text-center">
@@ -106,6 +119,7 @@ export function GuideState({ label, error = false }) {
   );
 }
 
+/** Ranked driver bars with direction labels. */
 export function ForceList({ items }) {
   if (!items?.length) return null;
   return (
@@ -144,6 +158,7 @@ const TONE_TEXT = {
   neutral: 'text-slate-200',
 };
 
+/** Comparison table for What-if deltas between two suppliers. */
 export function DeltaTable({ rows, currentLabel = 'Now', alternativeLabel = 'Alternative' }) {
   if (!rows?.length) return null;
   const groups = [];

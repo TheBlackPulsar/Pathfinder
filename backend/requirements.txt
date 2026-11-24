@@ -1,9 +1,7 @@
-# --- Datenverarbeitung & Mathematik ---
 pandas==2.2.2
 numpy==1.26.4
 scipy==1.13.1
 
-# --- Machine Learning & Modell-Erklärung ---
 scikit-learn==1.5.0
 lightgbm==4.6.0
 alibi==0.9.6
@@ -12,13 +10,11 @@ joblib==1.4.2
 shap==0.45.1
 threadpoolctl==3.5.0
 
-# --- Web-Framework & API (FastAPI) ---
 fastapi>=0.111.0
 pydantic>=2.7.4
 pydantic_core==2.41.5
 starlette==1.0.0
 
-# --- Web-Server & Kommunikation ---
 uvicorn==0.38.0
 h11==0.16.0
 httpcore==1.0.9
@@ -28,14 +24,12 @@ anyio==4.11.0
 sniffio==1.3.1
 websockets==15.0.1
 
-# --- Testing & Validierung ---
 pytest==8.4.2
 iniconfig==2.3.0
 pluggy==1.6.0
 annotated-doc==0.0.3
 annotated-types==0.7.0
 
-# --- Utilities & Hilfswerkzeuge ---
 tqdm==4.67.0
 python-dotenv==1.2.1
 python-multipart==0.0.20
@@ -49,6 +43,5 @@ certifi==2025.10.5
 idna==3.11
 matplotlib==3.8.4
 
-# --- Typing ---
 typing_extensions==4.15.0
 typing-inspection==0.4.2

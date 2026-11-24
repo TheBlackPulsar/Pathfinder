@@ -14,6 +14,20 @@ from app.core.supply_chain.sklearn_compat import predict_proba as predict_proba_
 
 
 def get_feature_importance(model_type: str, part_id: int, scout_models: dict, judge_model, scout_features, judge_features):
+    """Return the built-in feature importances of a scout or the judge.
+
+    Args:
+        model_type: ``"scout"`` or ``"judge"``.
+        part_id: Part whose scout to use; ignored for the judge.
+        scout_models: Scout models keyed by part id.
+        judge_model: The judge model.
+        scout_features: Feature order of the scouts.
+        judge_features: Feature order of the judge.
+
+    Returns:
+        A dict feature name -> importance, or ``None`` if the model is missing.
+        Judge importances are split counts, so they are normalized to sum to 1.
+    """
     if model_type == "scout":
         model = scout_models.get(int(part_id))
         features = scout_features
@@ -35,6 +49,12 @@ def get_feature_importance(model_type: str, part_id: int, scout_models: dict, ju
 
 
 def get_background_data(data_path: str, prepare_scout_fn: Callable[[pd.DataFrame], pd.DataFrame]):
+    """Load all supplier rows as numeric background data for scout explanations.
+
+    Returns:
+        The prepared dataset with only numeric columns, or ``None`` if the
+        dataset file does not exist.
+    """
     if os.path.exists(data_path):
         df = pd.read_csv(data_path)
         df = prepare_scout_fn(df)
@@ -58,6 +78,24 @@ def get_judge_background_data(
     bundle_size: int = 15,
     random_state: int = 42,
 ) -> pd.DataFrame | None:
+    """Build judge background data from random supplier bundles.
+
+    The judge works on chain aggregates, not single suppliers, so each
+    background row is the judge feature vector of ``bundle_size`` random rows.
+
+    Args:
+        data_path: Supplier dataset.
+        prepare_scout_fn: Adds derived scout columns.
+        judge_bundle_features_fn: ``fn(df)`` returning judge features for a bundle.
+        judge_feature_names: Column order of the result.
+        n_samples: Number of bundles to draw.
+        bundle_size: Suppliers per bundle; capped at the dataset size.
+        random_state: Seed so repeated calls give the same background.
+
+    Returns:
+        A DataFrame with one row per valid bundle, or ``None`` if the dataset is
+        missing, empty, or no bundle could be built.
+    """
     if not os.path.exists(data_path):
         return None
     df_full = pd.read_csv(data_path)
@@ -160,12 +198,30 @@ def get_feature_effect_data(
     scout_features: list[str],
     judge_features: list[str],
 ):
+    """Describe how one feature moves the model output across its range.
+
+    Args:
+        x_background: Background rows containing the model's feature columns.
+        feature_name: Feature to analyse.
+        model_type: ``"scout"`` or ``"judge"``.
+        part_id: Part whose scout to use; ignored for the judge.
+        scout_models: Scout models keyed by part id.
+        judge_model: The judge model.
+        scout_features: Feature order of the scouts.
+        judge_features: Feature order of the judge.
+
+    Returns:
+        ``{"type": "categorical", ...}`` with mean probabilities per value for
+        features with at most 15 distinct values, otherwise ``{"type": "ale", ...}``
+        with accumulated local effects. Contains ``error`` if the feature is unknown.
+    """
     features = scout_features if model_type == "scout" else judge_features
     predictor = _predictor_for_effects(
         model_type, part_id, scout_models, judge_model, scout_features, judge_features
     )
     x_aligned = x_background[features]
 
+    # ALE needs a continuous axis; with few distinct values per-value means are clearer and stable.
     unique_vals = x_aligned[feature_name].nunique()
 
     if unique_vals <= 15:
@@ -193,6 +249,24 @@ def get_shap_values(
     judge_features: list[str],
     prepare_scout_fn: Callable[[pd.DataFrame], pd.DataFrame],
 ):
+    """Explain the first row of ``input_df`` with SHAP.
+
+    Args:
+        input_df: One supplier (scout) or one judge feature row. Missing
+            feature columns are filled with 0.0.
+        model_type: ``"scout"`` or ``"judge"``.
+        part_id: Part whose scout to use; ignored for the judge.
+        scout_models: Scout models keyed by part id.
+        judge_model: The judge model.
+        scout_features: Feature order of the scouts.
+        judge_features: Feature order of the judge.
+        prepare_scout_fn: Adds derived scout columns.
+
+    Returns:
+        ``base_value``, ``shap_values`` and ``feature_names`` for the positive
+        class, plus ``prediction_value`` as their sum. Returns ``{"error": ...}``
+        if the model is missing or the input is not numeric.
+    """
     if model_type == "scout":
         model = scout_models.get(int(part_id))
         features = scout_features
@@ -210,13 +284,16 @@ def get_shap_values(
 
     try:
         x_numeric = input_df[features].astype(float)
-    except Exception as exc:  # noqa: BLE001
+    # Any conversion failure becomes an error payload so the UI can show it instead of a 500.
+    except Exception as exc:
         return {"error": f"Datenkonvertierung fehlgeschlagen: {str(exc)}"}
 
     explainer = shap.TreeExplainer(model)
 
-    shap_values = explainer.shap_values(x_numeric, check_additivity=False)  # Floating-Point-Drift triggert sonst Additivity-Check
+    # Floating-point drift in tree sums otherwise trips SHAP's additivity check and raises.
+    shap_values = explainer.shap_values(x_numeric, check_additivity=False)
 
+    # SHAP returns a per-class list or a 3-D array depending on the model and version.
     if isinstance(shap_values, list):
         actual_values = shap_values[1][0]
     elif len(shap_values.shape) == 3:
@@ -247,6 +324,28 @@ def get_local_sensitivity_tree(
     prepare_scout_fn: Callable[[pd.DataFrame], pd.DataFrame],
     predict_scout_fn: Callable[[pd.DataFrame], np.ndarray],
 ):
+    """Fit a depth-3 surrogate tree around one input and trace its path.
+
+    Perturbs the input with 15 % relative noise, scores the samples with the
+    real model and fits a regression tree to those scores.
+
+    Args:
+        input_df: One supplier (scout) or one judge feature row.
+        model_type: ``"scout"`` or ``"judge"``.
+        part_id: Part whose scout to use; ignored for the judge.
+        scout_models: Scout models keyed by part id.
+        judge_model: The judge model.
+        scout_features: Feature order of the scouts.
+        judge_features: Feature order of the judge.
+        prepare_scout_fn: Adds derived scout columns.
+        predict_scout_fn: Compliance-aware scout scorer.
+
+    Returns:
+        The tree as ``export_text`` lines, the splits on the path of this input,
+        the real and surrogate prediction, the fit quality ``fidelity_r2`` and a
+        ``status`` of trustworthy (R² > 0.7) or unstable. Returns
+        ``{"error": ...}`` if the model is missing.
+    """
     input_df = prepare_scout_fn(input_df.copy())
 
     if model_type == "scout":
@@ -262,6 +361,7 @@ def get_local_sensitivity_tree(
     instance_values = input_df[features].values.astype(float).reshape(1, -1)
 
     noise = np.random.normal(0, 0.15, (1000, len(features))) * instance_values
+    # All features are non-negative quantities, so negative samples would be impossible inputs.
     perturbed_data = np.clip(instance_values + noise, 0, None)
     perturbed_df = pd.DataFrame(perturbed_data, columns=features)
 
@@ -292,7 +392,7 @@ def get_local_sensitivity_tree(
             val = instance_values[0, feat_idx]
             direction = "≤" if val <= threshold else ">"
             active_path_rules.append(f"{feat_name} ({val:.2f}) {direction} {threshold:.2f}")
-            # sklearn: links = <= — muss zum Frontend logic_tree passen
+            # sklearn sends ``<=`` to the left child; the frontend highlights the path with the same rule.
             went_left = bool(val <= threshold)
             active_path_splits.append(
                 {
@@ -388,6 +488,28 @@ def get_anchor_explanation(
     prepare_scout_fn: Callable[[pd.DataFrame], pd.DataFrame],
     predict_scout_fn: Callable[[pd.DataFrame], np.ndarray],
 ):
+    """Find an Anchors rule that keeps the model decision for one input.
+
+    Args:
+        input_df: One supplier (scout) or one judge feature row. Missing
+            feature columns are filled with 0.0.
+        model_type: ``"scout"`` or ``"judge"``.
+        part_id: Part whose scout to use; ignored for the judge.
+        scout_models: Scout models keyed by part id.
+        judge_model: The judge model.
+        scout_features: Feature order of the scouts.
+        judge_features: Feature order of the judge.
+        data_path: Supplier dataset used as the sampling background.
+        prepare_scout_fn: Adds derived scout columns.
+        predict_scout_fn: Compliance-aware scout scorer.
+
+    Returns:
+        The decision (Approved or Rejected at 0.5), its probability, the rule
+        conditions, and the rule's precision and coverage.
+
+    Raises:
+        ValueError: If the model is missing or no background data is available.
+    """
     features = list(scout_features) if model_type == "scout" else list(judge_features)
 
     if model_type == "scout":
@@ -413,6 +535,7 @@ def get_anchor_explanation(
     def predict_fn(x):
         if x.ndim == 1:
             x = x.reshape(1, -1)
+        # Anchors samples outside the observed range; the models were never trained there.
         x_clipped = np.clip(x, min_vals, max_vals)
         df_frame = pd.DataFrame(x_clipped, columns=features)
 

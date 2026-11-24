@@ -63,7 +63,7 @@ const nodeTypes = {
   outcome: OutcomeNode,
 };
 
-// sklearn export_text liefert Strings wie "reliability <= 0.40" — brauchen wir fürs Path-Highlighting
+/** Parse export_text splits like "reliability <= 0.40" for path highlighting. */
 function parseConditionLabel(text) {  const t = text.trim().replace(/\s+/g, ' ');
   const le = t.match(/^([\w_]+)\s*<=\s*([\d.eE+-]+)/);
   if (le) return { feature: le[1], op: '<=', threshold: Number(le[2]) };
@@ -128,7 +128,7 @@ function AnchorReadableSentence({ feature, condition }) {  const label = String(
   );
 }
 
-// active_path_splits vom Backend muss exakt zu export_text-Zeilen passen, sonst leuchtet der falsche Ast
+/** Match a tree node label against active_path_splits from the backend. */
 function conditionOnActivePath(nodeText, splits) {  if (!splits?.length) return null;
   const parsed = parseConditionLabel(nodeText);
   if (!parsed) return false;
@@ -144,6 +144,13 @@ function candidateRowKey(partId, supplierName) {
   return `${partId}::${supplierName}`;
 }
 
+/**
+ * Expert Decision Logic: local tree, SHAP and Anchors for one sample.
+ * @param {object} props
+ * @param {Record<number, object[]>} props.judgeCandidates
+ * @param {Record<number, string>} [props.userSelection]
+ * @param {Record<number, string>} [props.aiChoice]
+ */
 const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} }) => {
   const queryClient = useQueryClient();
   const [selectedKey, setSelectedKey] = useState(null);
@@ -162,11 +169,11 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
   );
   const [explainTarget, setExplainTarget] = useState(null);
 
-  // Cap bei 25 wie im Dashboard sonst explodiert der Explain-Prefetch
   const candidatesByPart = useMemo(() => {    if (!judgeCandidates) return [];
     const partIds = Object.keys(judgeCandidates)
       .map(Number)
       .sort((a, b) => a - b);
+    // Cap at 25 like the dashboard shortlist so the sidebar stays usable.
     const MAX_TOTAL = 25;
     let remaining = MAX_TOTAL;
     const groups = [];
@@ -212,8 +219,8 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
     return () => ro.disconnect();
   }, [updateDiagnosticScrollFade]);
 
+  // Coordinates are intentionally excluded; they are only for the map view.
   const FEATURE_WHITELIST = [
-    // Koordinaten etc. absichtlich weg nur Modell-Inputs im Grid
     'part_name',    'part_id', 
     'price', 
     'reliability', 
@@ -245,6 +252,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
   }, []);
 
   const handleRandomScout = async () => {
+    // Ignore stale Random Scout responses if the user picks a candidate meanwhile.
     const requestGen = ++randomScoutRequestGenRef.current;
     setSelectedKey(null);
     queryClient.removeQueries({ queryKey: ['sampleData', 'scout'] });
@@ -254,7 +262,6 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
         queryFn: fetchSampleScout,
         staleTime: 2 * 60 * 1000,
       });
-      // Race: User klickt schnell einen Kandidaten während Random Scout noch lädt
       if (requestGen !== randomScoutRequestGenRef.current) return;
       setSample(data);
       fetchLogic({ part_id: 1, ...data }, 'scout', 1);
@@ -313,6 +320,7 @@ const DecisionLogicView = ({ judgeCandidates, userSelection = {}, aiChoice = {} 
     const explainLocalData = localExplainQuery.data;
     const treeData = parseLogicTree(explainLocalData?.logic_tree);
 
+    // active_path_splits must match the export_text lines the tree parser sees.
     const activePathSplits = explainLocalData?.active_path_splits;
     const activePathRules = explainLocalData?.active_path || [];
     const fidelity = explainLocalData?.fidelity_r2 || 0;
