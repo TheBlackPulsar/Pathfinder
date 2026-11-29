@@ -28,7 +28,7 @@ const NAV_ITEMS = [
 /** Root shell: dashboard, guides, expert views and settings. */
 const App = () => {
   const [activeTab, setActiveTab] = useState('dashboard');
-  const [isExpertMode, setIsExpertMode] = useState(true);
+  const [isExpertMode, setIsExpertMode] = useState(false);
   const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
   const [expandedSuppliers, setExpandedSuppliers] = useState([]);
   const [localizationSelection, setLocalizationSelection] = useState(null);
