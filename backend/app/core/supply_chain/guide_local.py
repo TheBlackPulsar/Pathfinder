@@ -63,6 +63,8 @@ def explain_local(payload: GuideLocalPayload, evaluate_fn, prepare_fn, scout_mod
     if current_eval.get("error"):
         return {"error": "This chain could not be scored."}
 
+    # What-if and the weak-link text both rank the same shortlist; scoring twice would repeat the same probabilities.
+    rank_cache = {}
     reference = _reference_chain(part_ids, candidates, evaluate_fn)
     counterfactual = _scout_counterfactual(
         chain,
@@ -76,8 +78,11 @@ def explain_local(payload: GuideLocalPayload, evaluate_fn, prepare_fn, scout_mod
         current_eval,
         judge_model,
         judge_features or [],
+        rank_cache,
     )
-    weak_link = _weak_link_story(chain, candidates, part_ids, prepare_fn, scout_models, scout_features, reference)
+    weak_link = _weak_link_story(
+        chain, candidates, part_ids, prepare_fn, scout_models, scout_features, reference, rank_cache
+    )
 
     forces_by_part = {}
     for part_id in part_ids:
@@ -91,6 +96,7 @@ def explain_local(payload: GuideLocalPayload, evaluate_fn, prepare_fn, scout_mod
             data_path,
             candidates.get(part_id) or [],
             reference.get(part_id),
+            rank_cache,
         )
 
     focus = counterfactual.get("part_id") or (weak_link.get("highlight_part_id") or part_ids[0])
@@ -161,7 +167,7 @@ def _reference_chain(part_ids: list[int], candidates: dict, evaluate_fn) -> dict
     return _index_chain(result.get("recommended_selection") or [])
 
 
-def _weak_link_story(chain, candidates, part_ids, prepare_fn, scout_models, scout_features, reference) -> dict:
+def _weak_link_story(chain, candidates, part_ids, prepare_fn, scout_models, scout_features, reference, rank_cache) -> dict:
     parts = []
     for part_id in part_ids:
         model = scout_models.get(int(part_id))
@@ -170,7 +176,7 @@ def _weak_link_story(chain, candidates, part_ids, prepare_fn, scout_models, scou
         listed = [row for row in candidates.get(part_id, []) if isinstance(row, dict)]
         if model is None or current is None or recommended is None or not listed:
             continue
-        ranked = _ranked_listed(listed, model, prepare_fn, scout_features)
+        ranked = _ranked_once(rank_cache, part_id, listed, model, prepare_fn, scout_features)
         same = current.get("supplier_name") == recommended.get("supplier_name")
         current_item = next((item for item in ranked if item["name"] == current.get("supplier_name")), None)
         recommended_item = next((item for item in ranked if item["name"] == recommended.get("supplier_name")), None)
@@ -275,7 +281,7 @@ def _portrait_items(model, features: list[str], supplier: dict, frame: pd.DataFr
     return items
 
 
-def _local_forces(supplier: dict, part_id: int, prepare_fn, scout_models: dict, scout_features: list[str], _data_path: str, shortlist: list | None = None, recommended: dict | None = None) -> dict:
+def _local_forces(supplier: dict, part_id: int, prepare_fn, scout_models: dict, scout_features: list[str], _data_path: str, shortlist: list | None = None, recommended: dict | None = None, rank_cache=None) -> dict:
     model = scout_models.get(int(part_id))
     part_name = supplier.get("part_name") or f"Material {part_id}"
     if model is None:
@@ -292,6 +298,8 @@ def _local_forces(supplier: dict, part_id: int, prepare_fn, scout_models: dict, 
         prepare_fn,
         scout_features,
         recommended_name,
+        rank_cache,
+        part_id,
     )
     name = supplier.get("supplier_name") or "This supplier"
     same = recommended_name is not None and name == recommended_name
@@ -328,7 +336,7 @@ def _empty_forces(part_id, part_name, supplier_name, sentence) -> dict:
     }
 
 
-def _shortlist_lamp(supplier: dict, probability: float, shortlist: list, model, prepare_fn, features: list[str], recommended_name: str | None = None) -> tuple[str, str]:
+def _shortlist_lamp(supplier: dict, probability: float, shortlist: list, model, prepare_fn, features: list[str], recommended_name: str | None = None, rank_cache=None, part_id: int | None = None) -> tuple[str, str]:
     listed = [row for row in shortlist if isinstance(row, dict)]
     if not listed:
         return _probability_lamp(probability)
@@ -339,10 +347,22 @@ def _shortlist_lamp(supplier: dict, probability: float, shortlist: list, model, 
         if name == recommended_name:
             return "clear", "Recommended"
         return "close", "Likely recommendation"
-    best_name = _best_listed_name(listed, model, prepare_fn, features)
+    ranked = _ranked_once(rank_cache if rank_cache is not None else {}, part_id if part_id is not None else id(listed), listed, model, prepare_fn, features)
+    best_name = ranked[0]["name"] if ranked else None
     if best_name and best_name == name:
         return "clear", "Best option"
     return "close", "Likely recommendation"
+
+
+def _ranked_once(cache, part_id, listed, model, prepare_fn, features: list[str]) -> list[dict]:
+    if cache is None:
+        cache = {}
+    if part_id not in cache:
+        if model is None or not listed:
+            cache[part_id] = []
+        else:
+            cache[part_id] = _ranked_listed(listed, model, prepare_fn, features)
+    return cache[part_id]
 
 
 def _ranked_listed(shortlist: list, model, prepare_fn, features: list[str]) -> list[dict]:
@@ -377,14 +397,7 @@ def _ranked_listed(shortlist: list, model, prepare_fn, features: list[str]) -> l
     return ranked
 
 
-def _best_listed_name(shortlist: list, model, prepare_fn, features: list[str]) -> str | None:
-    ranked = _ranked_listed(shortlist, model, prepare_fn, features)
-    if not ranked:
-        return None
-    return ranked[0]["name"]
-
-
-def _scout_counterfactual(chain, candidates, part_ids, prepare_fn, scout_models, scout_features, reference, evaluate_fn, current_eval, judge_model, judge_features) -> dict:
+def _scout_counterfactual(chain, candidates, part_ids, prepare_fn, scout_models, scout_features, reference, evaluate_fn, current_eval, judge_model, judge_features, rank_cache) -> dict:
     choices = []
     for part_id in part_ids:
         model = scout_models.get(int(part_id))
@@ -393,7 +406,7 @@ def _scout_counterfactual(chain, candidates, part_ids, prepare_fn, scout_models,
         listed = [row for row in candidates.get(part_id, []) if isinstance(row, dict)]
         if model is None or current is None or recommended is None or not listed:
             continue
-        ranked = _ranked_listed(listed, model, prepare_fn, scout_features)
+        ranked = _ranked_once(rank_cache, part_id, listed, model, prepare_fn, scout_features)
         scout_top_name = ranked[0]["name"] if ranked else None
         same = current.get("supplier_name") == recommended.get("supplier_name")
         current_item = next((item for item in ranked if item["name"] == current.get("supplier_name")), None)

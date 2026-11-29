@@ -126,14 +126,24 @@ export function useDashboardData(userBackendBusyRef) {
         const selectedName = selection[partId];
         return data[partId]?.find((supplier) => supplier.supplier_name === selectedName);
       }).filter(Boolean);
+      const selectionKey = Object.keys(selection)
+        .map(Number)
+        .sort((a, b) => a - b)
+        .map((partId) => `${partId}:${selection[partId]}`)
+        .join('|');
 
-      const res = await fetch(`${API_V1_BASE}/evaluate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(currentChain),
+      const result = await queryClient.fetchQuery({
+        queryKey: ['evaluate', selectionKey],
+        staleTime: 5 * 60 * 1000,
+        queryFn: async () => {
+          const res = await fetch(`${API_V1_BASE}/evaluate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(currentChain),
+          });
+          return res.json();
+        },
       });
-
-      const result = await res.json();
       setEvaluation(result);
     } catch (err) {
       console.error('Evaluation failed:', err);

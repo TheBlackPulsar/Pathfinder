@@ -18,7 +18,10 @@ _CACHE_LOCK = threading.Lock()
 _GLOBAL_CACHE: dict[tuple, dict] = {}
 
 
-_PREPARED_CACHE: dict[str, tuple] = {"token": None, "frame": None}
+def clear_guide_caches() -> None:
+    """Drop Decision Patterns text after the dataset, settings or models change."""
+    with _CACHE_LOCK:
+        _GLOBAL_CACHE.clear()
 
 
 # Must match the directions in training.calculate_scout_label, or the guide calls a worse value better.
@@ -195,17 +198,11 @@ def _scout_matrix(data_path: str, part_id: int, prepare_fn, features: list[str])
 
 
 def _load_prepared(data_path: str, prepare_fn) -> pd.DataFrame | None:
-    token = _cache_token(data_path)
-    with _CACHE_LOCK:
-        if _PREPARED_CACHE["token"] == token and _PREPARED_CACHE["frame"] is not None:
-            return _PREPARED_CACHE["frame"]
-    if not os.path.exists(data_path):
-        return None
-    frame = prepare_fn(pd.read_csv(data_path))
-    with _CACHE_LOCK:
-        _PREPARED_CACHE["token"] = token
-        _PREPARED_CACHE["frame"] = frame
-    return frame
+    # Shared with proposals and explanations; the settings mtime is part of the key
+    # because compliance columns change when only the YAML file is saved.
+    from app.core.supply_chain.runtime_cache import load_prepared_frame
+
+    return load_prepared_frame(data_path, prepare_fn)
 
 
 def _instance_vector(supplier: dict, prepare_fn, features: list[str]) -> np.ndarray | None:

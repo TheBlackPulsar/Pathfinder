@@ -7,3 +7,4 @@ __pycache__/
 supply_chain_data.csv
 models/
 app/core/settings.yaml
+app/core/settings.local.yaml

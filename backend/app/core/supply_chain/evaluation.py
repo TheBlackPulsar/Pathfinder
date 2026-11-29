@@ -1,12 +1,55 @@
 from __future__ import annotations
 
-from typing import Callable
+from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
 
 from app.core.supply_chain import costing
+from app.core.supply_chain.runtime_cache import model_generation, remember_copy, settings_mtime
 from app.core.supply_chain.types import EvaluationResult, OrderQuantityPieces, SupplierRow
+
+
+_FINGERPRINT_FIELDS = (
+    "part_id",
+    "supplier_name",
+    "price",
+    "reliability",
+    "lead_time_days",
+    "country_risk",
+    "co2_per_unit",
+    "discount_threshold",
+    "discount_percent",
+    "tech_stack",
+    "norm_system",
+)
+
+
+def _fingerprint_value(value: Any) -> int | float | str | bool | None:
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        number = round(float(value), 6)
+        # JSON turns 10.0 into 10, so whole numbers share one key with the server rows.
+        if number.is_integer():
+            return int(number)
+        return number
+    return str(value)
+
+
+def _candidate_fingerprint(candidates_map: dict) -> tuple:
+    # Names can repeat across generated rows, so the key includes the scored fields.
+    parts = []
+    for part_id in sorted(int(key) for key in candidates_map):
+        rows = tuple(
+            tuple(_fingerprint_value(row.get(field)) for field in _FINGERPRINT_FIELDS)
+            for row in candidates_map[part_id]
+            if isinstance(row, dict)
+        )
+        parts.append((part_id, rows))
+    return tuple(parts)
 
 
 def evaluate_bundle(
@@ -125,7 +168,8 @@ def optimize_candidates(
     Starts from the first candidate of every part and swaps one part at a time
     whenever the swap lowers the risk. Passes repeat until no swap helps, so an
     earlier part is re-checked after a later part changed. Cost only decides
-    between options whose risk is equal within 1e-4.
+        between options whose risk is equal within 1e-4. A later call with the
+        same shortlist reuses this search instead of walking the swaps again.
 
     Args:
         candidates_map: Candidate supplier rows keyed by part id, best scout
@@ -137,6 +181,24 @@ def optimize_candidates(
         The evaluation of the final chain plus ``recommended_selection`` (one row
         per part, sorted by part id) and ``optimization_logs``.
     """
+    cache_key = (
+        "optimize",
+        model_generation(),
+        settings_mtime(),
+        None if order_quantity is None else _fingerprint_value(order_quantity),
+        _candidate_fingerprint(candidates_map),
+    )
+    return remember_copy(
+        cache_key,
+        lambda: _search_candidates(candidates_map, order_quantity, evaluate_fn),
+    )
+
+
+def _search_candidates(
+    candidates_map: dict[int, list[SupplierRow]],
+    order_quantity: OrderQuantityPieces,
+    evaluate_fn: Callable[..., EvaluationResult],
+) -> EvaluationResult:
     part_ids = sorted(int(k) for k in candidates_map.keys())
 
     current_best_chain = {part_id: candidates_map[part_id][0] for part_id in part_ids}

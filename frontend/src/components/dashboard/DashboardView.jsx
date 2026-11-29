@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { ChevronDown, Navigation, RefreshCcw, Route, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 
 import { GuideState } from '../guide/GuideChrome';
@@ -73,6 +74,9 @@ export default function DashboardView({
   setExpandedSuppliers,
   setLocalizationSelection,
 }) {
+  const aiPath = useMemo(() => chainPath(aiChoice, coords, '#3b82f6', true), [aiChoice, coords]);
+  const userPath = useMemo(() => chainPath(userSelection, coords, '#f59e0b'), [userSelection, coords]);
+
   return (
     <div className="animate-in fade-in duration-700">
       <div className="sticky top-0 z-40 overflow-visible pb-4 pt-0 -mt-6 bg-slate-950/80 backdrop-blur-md">
@@ -185,8 +189,8 @@ export default function DashboardView({
       ) : (
         <div ref={dashboardPathsRootRef} className="relative mt-8">
           <svg className="absolute inset-0 w-full h-full pointer-events-none z-0 overflow-visible">
-            {chainPath(aiChoice, coords, '#3b82f6', true)}
-            {chainPath(userSelection, coords, '#f59e0b')}
+            {aiPath}
+            {userPath}
           </svg>
           <div className="relative z-10 flex w-full flex-col gap-y-5">
             {[1, 2, 3, 4, 5].map((partId) => (

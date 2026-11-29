@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import copy
+
 import numpy as np
 import pandas as pd
 from sklearn.tree import DecisionTreeClassifier
+
+from app.core.supply_chain.runtime_cache import model_generation, settings_mtime
 
 from app.core.supply_chain.types import GuideGlobalResult
 from app.core.supply_chain.guide_format import (
@@ -35,8 +39,9 @@ from app.core.supply_chain.guide_format import (
 def explain_global(scope: str, part_id: int, prepare_fn, judge_features_fn, scout_models: dict, judge_model, scout_features: list[str], judge_features: list[str], data_path: str, is_compliant_fn) -> GuideGlobalResult:
     """Build the Decision Patterns content for one part or for full chains.
 
-    Results are cached in memory per dataset version, scope, part and judge
-    model; a restart is needed to see new wording for an unchanged dataset.
+    Results are cached in memory per dataset version, settings version, scope
+    and training generation. Chain scope ignores the part id. A settings save
+    or a retrain drops the previous chain text.
 
     Args:
         scope: ``"part"`` for one part's scout or ``"chain"`` for the judge.
@@ -55,13 +60,15 @@ def explain_global(scope: str, part_id: int, prepare_fn, judge_features_fn, scou
         ``prototypes`` (Typical cases) plus scope metadata. Lists are empty when
         there is not enough data or no model.
     """
-    # The file mtime and the model id invalidate the cache after a new dataset or retraining.
+    # CSV mtime misses a settings save, and a freed model can reuse id(), so the key
+    # also watches the settings file and the training generation. Chain text ignores part_id.
     token = _cache_token(data_path)
-    key = (token, scope, int(part_id), id(judge_model))
+    part_key = 0 if scope == "chain" else int(part_id)
+    key = (token, settings_mtime(), model_generation(), scope, part_key)
     with _CACHE_LOCK:
         cached = _GLOBAL_CACHE.get(key)
     if cached is not None:
-        return cached
+        return copy.deepcopy(cached)
 
     if scope == "chain":
         result = _global_chain(
@@ -81,9 +88,10 @@ def explain_global(scope: str, part_id: int, prepare_fn, judge_features_fn, scou
             data_path,
         )
 
+    stored = copy.deepcopy(result)
     with _CACHE_LOCK:
-        _GLOBAL_CACHE[key] = result
-    return result
+        _GLOBAL_CACHE[key] = stored
+    return copy.deepcopy(stored)
 
 
 def _focus_items(model, features: list[str], meta: dict, limit: int = 3) -> list[dict]:

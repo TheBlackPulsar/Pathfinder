@@ -65,6 +65,16 @@ export async function fetchSettingsPayload() {
 }
 
 /**
+ * Load the CARTO tile template for the route map.
+ * @returns {Promise<{tileUrl: string}>}
+ */
+export async function fetchMapBasemap() {
+  const res = await fetch(`${API_V1_BASE}/map/basemap`);
+  if (!res.ok) throw new Error('basemap failed');
+  return res.json();
+}
+
+/**
  * Load Global Peace Index scores for the map.
  * @returns {Promise<object>}
  */
@@ -91,6 +101,19 @@ export async function fetchWorldGeoJson() {
 export async function fetchSampleScout() {
   const res = await fetch(`${API_V1_BASE}/sample_data?model_type=scout`);
   if (!res.ok) throw new Error('sample scout failed');
+  return res.json();
+}
+
+/**
+ * Load the confusion matrix stored with the trained models.
+ * @param {string} modelType
+ * @param {number} [partId=1]
+ * @returns {Promise<object>}
+ */
+export async function fetchConfusionMatrix(modelType, partId = 1) {
+  const partQP = modelType === 'scout' ? `&part_id=${partId}` : '';
+  const res = await fetch(`${API_V1_BASE}/confusion_matrix?model_type=${modelType}${partQP}`);
+  if (!res.ok) throw new Error('confusion_matrix failed');
   return res.json();
 }
 
@@ -243,4 +266,5 @@ export function invalidateSupplyChainCaches(qc) {
   qc.invalidateQueries({ queryKey: ['sampleData'] });
   qc.invalidateQueries({ queryKey: ['guide-local'] });
   qc.invalidateQueries({ queryKey: ['guide-global'] });
+  qc.invalidateQueries({ queryKey: ['evaluate'] });
 }

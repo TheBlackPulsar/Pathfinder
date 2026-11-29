@@ -1,81 +1,112 @@
-# 🚀 Pathfinder — Supply Chain AI Intelligence Platform
+# Pathfinder
 
 ![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
 ![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=for-the-badge&logo=fastapi)
 ![TailwindCSS](https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)
 ![XAI](https://img.shields.io/badge/Explainable_AI-SHAP%20%26%20Anchors-orange?style=for-the-badge)
 
-**Pathfinder** is an analytics platform for monitoring, comparing, and explaining supply chain decisions. It combines a **multi-part supplier dashboard**, **geospatial routing**, and **Explainable AI (XAI)** to make automated Scout & Judge recommendations transparent and auditable.
+**Pathfinder** is a bachelor thesis prototype for comparing and explaining supply-chain decisions. A dashboard builds a five-part chain (screw, case, board, seal, fan). Scout models rank suppliers for each part, a Judge model scores the whole chain, and plain-language pages explain why one supplier was chosen over another.
 
-Built as a bachelor thesis prototype — optimized for evaluation and demo, not production hardening.
+It is built for evaluation and demos, not as a production system.
 
----
+## Views
 
-## 🌟 Key Modules
+### Dashboard
 
-### 1. Pathfinder Dashboard
-Interactive supply chain builder across five material parts (screw, case, board, seal, fan).
-* **Supplier Grid:** Top-5 Scout candidates per part, ranked by model score and effective cost.
-* **User vs. AI:** Compare your selection against the AI-optimized chain — cost and stability side by side.
-* **Live Evaluation:** POST-based chain scoring with instant KPI updates (cost, CO₂, lead time, risk).
-* **Route View:** Open any supplier on the map for logistics context (integrated from the dashboard cards).
+Top-5 Scout candidates per material. The highlighted cards are the current selection. Cost and stability of that selection sit next to the AI chain. A supplier card can open the route view.
 
-### 2. Interactive Localization & Logistics
-Geographic visualization of global supplier networks.
-* **Smart Routing:** Distance and estimated travel time between the hub (**RPTU Kaiserslautern**) and selected suppliers via OSRM (Leaflet Routing Machine).
-* **Risk Overlay:** Country coloring based on GPI (Global Peace Index) data; route corridor highlights countries along the path (Turf.js buffer).
-* **Geospatial Context:** Leaflet map with dark-mode tiles, GeoJSON world layer, and supplier markers.
+![Dashboard](docs/screenshots/Mainview.png)
 
-### 3. Decision Logic (XAI Deep-Dive)
-Transparency over the Scout model through multiple explanation views.
-* **SHAP Waterfall:** Feature-level positive/negative impact on the prediction.
-* **Anchor Explanations:** Stable local rules (Alibi AnchorTabular) with confidence and coverage.
-* **Surrogate Decision Tree:** Interactive path visualization via **React Flow**, synced with the model's active split path.
+**Edit your chain** slides in over the dashboard and keeps the same shortlists. My Chain and Decision Logic follow the selection.
 
-### 4. Model Insights & Performance
-Statistical validation across Scout (per part) and Judge (chain-level) models.
-* **Feature Importance:** Global ranking of input parameters.
-* **Confusion Matrix:** True/False Positives and Negatives with derived metrics.
-* **Performance Metrics:** Accuracy, Precision, Recall, and F1-Score.
-* **Drill-Down Analysis:** ALE plots (numeric features) and categorical probability charts (Recharts).
+![Edit your chain](docs/screenshots/Dashboard_Slider.png)
 
-### 5. Settings & Data Pipeline
-Configuration and dataset management from the UI.
-* **Synthetic Data Generation:** Builds `supply_chain_data.csv` from GPI, world cities, and supplier name lists.
-* **CSV Upload:** Replace the local dataset with a custom file.
-* **Model Training:** Retrain all Scout models (per `part_id`) and the Judge model.
-* **Order Quantities:** Part-specific order volumes (affects cost calculation and Scout features).
-* **Compliance Rules (Expert Mode):** YAML editor for global/part-specific constraints (country risk, reliability, CO₂, norms).
+### My Chain
 
----
+Plain-language explanation of the selected chain.
 
-## 🛠 Tech Stack
+* **What if?** compares the chosen supplier with the recommended one. The chosen name is marked with a star. The difference column is the right-hand supplier minus the left-hand one.
+* **Local Drivers** shows which properties of that supplier push the Scout score up or down.
+
+![What if?](docs/screenshots/What_If.png)
+
+![Local Drivers](docs/screenshots/Local_Drivers.png)
+
+### Decision Patterns
+
+How the Judge behaves across materials, for one part or for the full chain.
+
+* **Global Drivers** — which chain properties move the recommendation.
+* **Common rules** — short rules that show up often.
+* **Typical cases** / **Typical Chain** — a representative example.
+
+![Global Drivers, one part](docs/screenshots/Global_Drivers_Single.png)
+
+![Global Drivers, full chain](docs/screenshots/Global_Drivers_Full_Chain.png)
+
+![Common rules, one part](docs/screenshots/Common_Rules_Single.png)
+
+![Common rules, full chain](docs/screenshots/Common_Rules_Full_Chain.png)
+
+![Typical cases, one part](docs/screenshots/Typical_Cases_Single.png)
+
+![Typical Chain](docs/screenshots/Typical_Cases_Full_Chain.png)
+
+### Route view
+
+Opens from a supplier card. Leaflet draws the route from RPTU Kaiserslautern to that supplier (OSRM) and colors countries with the Global Peace Index. The basemap is CARTO `light_all`. Since September 2026 those tiles need an API key; see [Map key](#map-key) below.
+
+### Model Insights and Decision Logic
+
+These two pages appear only while **Expert** mode is on (the switch at the bottom of the sidebar).
+
+**Model Insights** shows feature importance, the confusion matrix, accuracy, precision, recall, F1, ALE curves, and categorical probability charts for the Scout models and the Judge.
+
+![Model Insights](docs/screenshots/ModelInsights.png)
+
+**Decision Logic** explains one listed supplier with a SHAP waterfall, Anchors, and a surrogate decision tree.
+
+![Decision Logic](docs/screenshots/DecisionLogic.png)
+
+### Settings
+
+* **Order quantities.** Pieces ordered for each material. They change the price and the volume discount.
+* **Generate Dataset.** Builds a new synthetic CSV and replaces the current one.
+* **Upload CSV.** Replaces the local table with your own file.
+* **Train.** Retrains every Scout model and the Judge.
+* **Compliance rules** (Expert mode). YAML for country risk, reliability, CO₂, lead time, and norms. Saving starts training again.
+
+The map key is not part of this editor. The route view loads it separately, so saving settings does not copy the key into `settings.yaml`.
+
+## Tech stack
 
 | Domain | Technologies |
 | :--- | :--- |
-| **Frontend** | React 19, Vite, Tailwind CSS v4, TanStack Query, Lucide Icons |
-| **Charts & Graphs** | Recharts, React Flow (`@xyflow/react`) |
-| **Mapping** | Leaflet, React-Leaflet, Leaflet-Routing-Machine, Turf.js |
-| **Backend** | FastAPI, Uvicorn, Pydantic, PyYAML |
-| **ML / XAI** | scikit-learn (Scout RF), LightGBM (Judge), SHAP, Alibi (Anchors & ALE) |
-| **Data** | pandas, numpy, joblib, synthetic CSV generation |
+| Frontend | React 19, Vite, Tailwind CSS v4, TanStack Query |
+| Charts | Recharts, React Flow (`@xyflow/react`) |
+| Map | Leaflet, React-Leaflet, Leaflet Routing Machine, Turf.js, CARTO basemap |
+| Backend | FastAPI, Uvicorn, Pydantic, PyYAML |
+| ML / XAI | scikit-learn (Scout, Random Forest), LightGBM (Judge), SHAP, Alibi (Anchors and ALE) |
+| Data | pandas, NumPy, joblib |
 
----
-
-## 🚀 Installation & Setup
+## Installation and setup
 
 ### Prerequisites
-* **Node.js** v18+ and **npm**
-* **Python** 3.10+
-* **Git**
 
-### 1. Clone the Repository
+* **Python 3.12, 64-bit.** Other 3.x versions are not the version this project is set up for.
+* **Node.js 20.19 or newer, or 22.12 or newer.** Vite does not run on Node 18, and not on every 20.x or 22.x release.
+* **Git**
+* **npm**
+
+### 1. Clone the repository
+
 ```bash
 git clone https://github.com/TheBlackPulsar/Pathfinder.git
 cd Pathfinder
 ```
 
-### 2. Backend Setup
+### 2. Backend
+
 ```bash
 cd backend
 
@@ -86,17 +117,18 @@ venv\Scripts\activate
 source venv/bin/activate
 
 pip install -r requirements.txt
-pip install lightgbm
 
 python main.py
 ```
 
-The API runs at **http://127.0.0.1:8000** (`/api/v1`).
+The API listens at **http://127.0.0.1:8000** (`/api/v1`).
 
-> **First start:** On boot, the backend automatically creates `settings.yaml` (from defaults), generates `supply_chain_data.csv` if missing, and trains all models if no pickles are found. This can take several minutes — subsequent starts are fast.
+On the first start the backend creates `settings.yaml` from the defaults, generates `supply_chain_data.csv` if it is missing, and trains the models if no saved models are found. That first run can take several minutes. Later starts are fast.
 
-### 3. Frontend Setup
-Open a second terminal:
+### 3. Frontend
+
+In a second terminal:
+
 ```bash
 cd frontend
 
@@ -104,38 +136,54 @@ npm install
 npm run dev
 ```
 
-The UI runs at **http://localhost:5173** and connects to the backend at `http://localhost:8000/api/v1`.
+The UI is at **http://localhost:5173** and talks to the API at `http://localhost:8000/api/v1`.
 
----
+### Optional Windows launcher
 
-## 📁 Generated Files (not in Git)
+[`pathfinder.py`](pathfinder.py) is a helper for this machine. From the repository root:
 
-These are created locally and listed in `.gitignore`:
+```bash
+python pathfinder.py
+```
+
+On Windows it looks for Python 3.12 (64-bit) and a usable Node.js, offers to install them if they are missing, installs backend and frontend dependencies when they are not there yet, then opens the API and the UI in two consoles. Ctrl+C in the launcher window stops both.
+
+This script is a convenience, not the supported setup. It uses Windows-only commands. There is **no guarantee** that it runs on another computer. Use the manual steps above in that case.
+
+### Map key
+
+The route view (opened from a supplier card) draws its background from CARTO `light_all` tiles. Those tiles need a key.
+
+Get a free non-commercial key at [carto.com/basemaps](https://carto.com/basemaps/apikey/).
+
+Put it in `backend/app/core/settings.local.yaml` under `map.carto_api_key`. That file is gitignored. Create it if it is not there yet:
+
+```yaml
+map:
+  carto_api_key: "YOUR_CARTO_API_KEY"
+```
+
+The same field in `backend/app/core/settings.yaml` wins when it is not empty and not one of the placeholders `YOUR_CARTO_API_KEY`, `YOUR_KEY`, or `changeme`. An empty value counts as unset.
+
+Open the route view again after saving the file so the tile address reloads. The backend does not need a restart. Without a key the map keeps the address without `key`, and CARTO shows a notice instead of the basemap.
+
+## Files that are not in Git
+
+Created locally and listed in `.gitignore`:
 
 | Path | Description |
 | :--- | :--- |
-| `backend/supply_chain_data.csv` | Synthetic or uploaded supplier dataset |
-| `backend/models/*.pkl` | Trained Scout, Judge, and metrics artifacts |
-| `backend/app/core/settings.yaml` | Local runtime configuration |
-| `frontend/node_modules/`, `frontend/dist/` | Frontend build artifacts |
+| `backend/supply_chain_data.csv` | Generated or uploaded supplier table |
+| `backend/models/*.pkl` | Trained Scout, Judge, and metrics files |
+| `backend/app/core/settings.yaml` | Local settings, including quantities and compliance rules |
+| `backend/app/core/settings.local.yaml` | Optional local CARTO key |
+| `frontend/node_modules/`, `frontend/dist/` | Frontend install and build output |
 
-Reference data **is** tracked: `supplier_name.csv`, `global_peace_index_2023.csv`, `worldcities/`, and `settings_default.yaml`.
+Tracked reference data: `backend/supplier_name.csv`, `backend/global_peace_index_2023.csv`, `backend/worldcities/`, and `backend/app/core/settings_default.yaml`.
 
----
+## How the recommendation works
 
-## 🧠 AI Methodology
-
-Hybrid two-stage architecture for supplier selection and chain evaluation:
-
-* **Scout Level (per part):** Random Forest classifiers — one model per `part_id`. Candidates are filtered by **compliance rules** (YAML), scored by approval probability, and ranked against effective total cost (including volume discounts).
-* **Judge Level (chain):** LightGBM classifier on aggregated chain features (tech diversity, norm mismatch, cost/CO₂ interactions, etc.). Evaluates the full five-part selection for overall risk.
-* **Optimizer:** Greedy coordinate-wise search over Scout shortlists to recommend a low-risk, cost-efficient AI chain.
-* **XAI Layer:** SHAP (TreeExplainer), Alibi Anchors, surrogate decision trees, and ALE/categorical analysis for interpretability in the thesis evaluation.
-
----
-
-## 📸 Screenshots
-
----
-
-## 📄 License
+* **Scout (one model per part).** A Random Forest scores listed suppliers after the compliance rules filter them. The dashboard keeps the top five, ranked with the model score and the effective cost (including volume discounts).
+* **Judge (one model for the chain).** LightGBM scores the five-part selection from aggregated chain features.
+* **Optimizer.** Searches the Scout shortlists for a chain that balances that risk and cost. The dashboard compares your selection with this chain.
+* **Explanations.** My Chain and Decision Patterns stay in plain language. Model Insights and Decision Logic add SHAP, Anchors, a surrogate tree, and ALE or categorical charts.

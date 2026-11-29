@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import os
-
 import numpy as np
 import pandas as pd
-import yaml
+
+from app.core.supply_chain.runtime_cache import load_yaml_mapping
 
 
 def get_quantity_for_part(part_id: int, settings_path: str) -> int | float:
@@ -18,26 +17,17 @@ def get_quantity_for_part(part_id: int, settings_path: str) -> int | float:
         The part-specific quantity if set, otherwise ``default_order_quantity``.
         Returns 0 when the file is missing, empty, or cannot be read.
     """
-    try:
-        if os.path.exists(settings_path):
-            with open(settings_path, "r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle)
+    data = load_yaml_mapping(settings_path)
+    if not data:
+        return 0
 
-                if not data:
-                    return 0
+    inventory = data.get("inventory_settings", {})
+    specific_map = inventory.get("part_specific_quantities", {})
 
-                inventory = data.get("inventory_settings", {})
-                specific_map = inventory.get("part_specific_quantities", {})
+    if str(part_id) in specific_map:
+        return specific_map[str(part_id)]
 
-                if str(part_id) in specific_map:
-                    return specific_map[str(part_id)]
-
-                return inventory.get("default_order_quantity", 0)
-
-    except OSError as exc:
-        print(f"Fehler beim Laden der Menge für Part {part_id}: {exc}")
-
-    return 0
+    return inventory.get("default_order_quantity", 0)
 
 
 def calculate_effective_costs(df: pd.DataFrame, order_quantity, settings_path: str) -> float:

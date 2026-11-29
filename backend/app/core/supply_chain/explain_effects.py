@@ -8,27 +8,62 @@ import numpy as np
 import pandas as pd
 from alibi.explainers import ALE
 
+from app.core.supply_chain.runtime_cache import (
+    file_mtime,
+    load_prepared_frame,
+    model_generation,
+    remember,
+    settings_mtime,
+)
 from app.core.supply_chain.sklearn_compat import predict_proba as predict_proba_named
 
-def get_background_data(data_path: str, prepare_scout_fn: Callable[[pd.DataFrame], pd.DataFrame]):
+def _numeric_background(prepared: pd.DataFrame) -> pd.DataFrame:
+    frame = prepared.copy()
+    text_columns = ["tech_stack", "part_type"]
+    frame = frame.drop(columns=[column for column in text_columns if column in frame.columns])
+    return frame.select_dtypes(include=["number"])
+
+
+def get_background_data(
+    data_path: str,
+    prepare_scout_fn: Callable[[pd.DataFrame], pd.DataFrame],
+) -> pd.DataFrame | None:
     """Load all supplier rows as numeric background data for scout explanations.
 
     Returns:
         The prepared dataset with only numeric columns, or ``None`` if the
-        dataset file does not exist.
+        dataset file does not exist. Repeated calls reuse the frame.
     """
-    if os.path.exists(data_path):
-        df = pd.read_csv(data_path)
-        df = prepare_scout_fn(df)
-        df_for_ale = df.copy()
+    prepared = load_prepared_frame(data_path, prepare_scout_fn)
+    if prepared is None:
+        return None
+    token = ("scout-bg", data_path, file_mtime(data_path), settings_mtime())
+    return remember(token, lambda: _numeric_background(prepared))
 
-        cols_to_drop = ["tech_stack", "part_type"]
-        df_for_ale = df_for_ale.drop(columns=[c for c in cols_to_drop if c in df_for_ale.columns])
 
-        df_for_ale = df_for_ale.select_dtypes(include=["number"])
-
-        return df_for_ale
-    return None
+def _sample_judge_background(
+    prepared: pd.DataFrame,
+    judge_bundle_features_fn: Callable[[pd.DataFrame], dict],
+    judge_feature_names: list[str],
+    n_samples: int,
+    bundle_size: int,
+    random_state: int,
+) -> pd.DataFrame | None:
+    n_rows = len(prepared)
+    rng = np.random.default_rng(random_state)
+    draw_size = min(bundle_size, n_rows)
+    rows: list[dict] = []
+    for _ in range(n_samples):
+        idx = rng.choice(n_rows, size=draw_size, replace=n_rows < draw_size)
+        sample_df = prepared.iloc[idx]
+        try:
+            feats = judge_bundle_features_fn(sample_df)
+            rows.append({name: float(feats[name]) for name in judge_feature_names})
+        except (KeyError, TypeError, ValueError):
+            continue
+    if not rows:
+        return None
+    return pd.DataFrame(rows)
 
 
 def get_judge_background_data(
@@ -58,29 +93,30 @@ def get_judge_background_data(
         A DataFrame with one row per valid bundle, or ``None`` if the dataset is
         missing, empty, or no bundle could be built.
     """
-    if not os.path.exists(data_path):
+    prepared = load_prepared_frame(data_path, prepare_scout_fn)
+    if prepared is None or len(prepared) == 0:
         return None
-    df_full = pd.read_csv(data_path)
-    df_full = prepare_scout_fn(df_full)
-    n_rows = len(df_full)
-    if n_rows == 0:
-        return None
+    token = (
+        "judge-bg",
+        data_path,
+        file_mtime(data_path),
+        settings_mtime(),
+        int(n_samples),
+        int(bundle_size),
+        int(random_state),
+    )
 
-    rng = np.random.default_rng(random_state)
-    bs = min(bundle_size, n_rows)
-    rows: list[dict] = []
-    for _ in range(n_samples):
-        idx = rng.choice(n_rows, size=bs, replace=n_rows < bs)
-        sample_df = df_full.iloc[idx]
-        try:
-            feats = judge_bundle_features_fn(sample_df)
-            rows.append({k: float(feats[k]) for k in judge_feature_names})
-        except (KeyError, TypeError, ValueError):
-            continue
-
-    if not rows:
-        return None
-    return pd.DataFrame(rows)
+    return remember(
+        token,
+        lambda: _sample_judge_background(
+            prepared,
+            judge_bundle_features_fn,
+            judge_feature_names,
+            n_samples,
+            bundle_size,
+            random_state,
+        ),
+    )
 
 
 def _predictor_for_effects(
@@ -119,11 +155,12 @@ def _get_ale_data(
     predictor = _predictor_for_effects(
         model_type, part_id, scout_models, judge_model, scout_features, judge_features
     )
-
-    ale = ALE(predictor=predictor, feature_names=features)
-
     x_aligned = x_background[features]
-    exp = ale.explain(x_aligned.values)
+    # One explain() covers every feature; later requests for this model only slice it.
+    bundle = remember(
+        ("ale", model_generation(), model_type, int(part_id), _frame_stamp(x_aligned)),
+        lambda: _explain_all_features(predictor, features, x_aligned),
+    )
 
     if feature_name not in features:
         return {"error": f"Feature '{feature_name}' not found."}
@@ -132,14 +169,30 @@ def _get_ale_data(
     return {
         "type": "ale",
         "feature": feature_name,
-        "ale_values": exp.ale_values[idx].tolist(),
-        "feature_values": exp.feature_values[idx].tolist(),
+        "ale_values": bundle["ale_values"][idx],
+        "feature_values": bundle["feature_values"][idx],
     }
 
 
-def _get_categorical_data(predictor, x: pd.DataFrame, feature_name: str):
+def _explain_all_features(predictor, features: list[str], x_aligned: pd.DataFrame) -> dict:
+    ale = ALE(predictor=predictor, feature_names=features)
+    exp = ale.explain(x_aligned.values)
+    return {
+        "ale_values": [column.tolist() for column in exp.ale_values],
+        "feature_values": [column.tolist() for column in exp.feature_values],
+    }
+
+
+def _frame_stamp(frame: pd.DataFrame) -> tuple:
+    numeric = frame.to_numpy(dtype=float, copy=False)
+    total = float(np.nansum(numeric)) if numeric.size else 0.0
+    return (frame.shape, round(total, 5))
+
+
+def _get_categorical_data(predictor, x: pd.DataFrame, feature_name: str, cache_key: tuple):
+    probabilities = remember(cache_key, lambda: predictor(x.values))
     df_temp = x.copy()
-    df_temp["prob"] = predictor(x.values)
+    df_temp["prob"] = probabilities
 
     stats = df_temp.groupby(feature_name)["prob"].mean().reset_index()
     return {
@@ -187,7 +240,12 @@ def get_feature_effect_data(
     unique_vals = x_aligned[feature_name].nunique()
 
     if unique_vals <= 15:
-        return _get_categorical_data(predictor, x_aligned, feature_name)
+        return _get_categorical_data(
+            predictor,
+            x_aligned,
+            feature_name,
+            ("effect-probs", model_generation(), model_type, int(part_id), _frame_stamp(x_aligned)),
+        )
 
     return _get_ale_data(
         x_background,

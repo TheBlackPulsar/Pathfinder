@@ -12,6 +12,7 @@ backend/.env
 backend/supply_chain_data.csv
 backend/models/
 backend/app/core/settings.yaml
+backend/app/core/settings.local.yaml
 
 frontend/node_modules/
 frontend/dist/

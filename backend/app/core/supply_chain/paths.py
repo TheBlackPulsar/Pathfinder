@@ -18,8 +18,9 @@ def supply_chain_paths() -> dict[str, str]:
 
     Returns:
         A dict with ``base_path``, ``model_dir``, ``judge_path``,
-        ``settings_path``, ``settings_default_path`` and ``data_path``. The
-        files themselves may not exist yet.
+        ``settings_path``, ``settings_default_path``, ``settings_local_path``
+        and ``data_path``. The files themselves may not exist yet. The local
+        settings file is gitignored and holds a machine-specific map key.
     """
     core = core_app_directory()
     root = backend_root()
@@ -30,5 +31,6 @@ def supply_chain_paths() -> dict[str, str]:
         "judge_path": str(model_dir / "judge_model.pkl"),
         "settings_path": str(core / "settings.yaml"),
         "settings_default_path": str(core / "settings_default.yaml"),
+        "settings_local_path": str(core / "settings.local.yaml"),
         "data_path": str(root / "supply_chain_data.csv"),
     }

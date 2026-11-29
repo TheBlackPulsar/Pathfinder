@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ChevronDown,
   ChevronLeft,
@@ -49,6 +49,10 @@ export default function ChainEditorDrawer({
   }, [open]);
 
   const partIds = [1, 2, 3, 4, 5];
+  const [gridMounted, setGridMounted] = useState(false);
+  useEffect(() => {
+    if (open) setGridMounted(true);
+  }, [open]);
 
   return (
     <>
@@ -163,7 +167,7 @@ export default function ChainEditorDrawer({
               exploring.
             </p>
 
-            {partIds.map((pId) => (
+            {gridMounted && partIds.map((pId) => (
               <div key={`drawer-part-${pId}`} className="flex flex-row items-center gap-x-3">
                 <div className="flex w-[6.5rem] shrink-0 items-center justify-end sm:w-32">
                   <span className="text-right text-[10px] font-bold uppercase leading-snug tracking-[0.18em] text-slate-500">

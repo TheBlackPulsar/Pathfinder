@@ -10,6 +10,7 @@ from app.core.supply_chain.constants import JUDGE_FEATURES, SCOUT_FEATURES
 from app.core.supply_chain import evaluation as evaluation_mod
 from app.core.supply_chain.features import calculate_judge_features, prepare_scout_features
 from app.core.supply_chain.model_repository import ModelRepository
+from app.core.supply_chain.runtime_cache import bump_model_generation, clear_runtime_caches
 from app.core.supply_chain.paths import supply_chain_paths
 from app.core.supply_chain import scout_prediction
 from app.core.supply_chain import training as training_mod
@@ -106,6 +107,9 @@ class SupplyChainAI:
             progress_callback,
         )
         self.repository.judge_model = judge_model
+        # Generation, not the model object's id, is what drops SHAP and guide caches.
+        bump_model_generation()
+        clear_runtime_caches()
         return msg
 
     def evaluate(self, suppliers_list: list[SupplierRow], order_quantity: OrderQuantityPieces = None) -> EvaluationResult:

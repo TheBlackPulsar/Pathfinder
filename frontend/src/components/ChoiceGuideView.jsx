@@ -63,7 +63,7 @@ export default function ChoiceGuideView({ candidatesByPart = {}, userSelection =
               <p>{query.data.counterfactual?.narrative}</p>
               <DeltaTable
                 rows={query.data.counterfactual?.rows}
-                currentLabel={query.data.counterfactual?.from_name || 'Now'}
+                currentLabel={query.data.counterfactual?.from_name ? `${query.data.counterfactual.from_name}*` : 'Now'}
                 alternativeLabel={query.data.counterfactual?.to_name || 'Alternative'}
               />
             </>

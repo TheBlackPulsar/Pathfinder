@@ -8,7 +8,7 @@ import 'leaflet-routing-machine';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 
-import { fetchGpiData, fetchWorldGeoJson } from '../lib/backendApi';
+import { fetchGpiData, fetchMapBasemap, fetchWorldGeoJson } from '../lib/backendApi';
 import { countriesAlongRoute } from '../lib/routeCountries';
 
 let DefaultIcon = L.icon({
@@ -19,6 +19,7 @@ let DefaultIcon = L.icon({
 });
 L.Marker.prototype.options.icon = DefaultIcon;
 
+const LIGHT_TILE_URL = 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
 const RPTU_COORDS = [49.424639, 7.753432];
 const WORLD_BOUNDS = [[-90, -180], [90, 180]];
 
@@ -109,6 +110,13 @@ const LocalizationView = ({ selectedSupplier, onClose }) => {
   const [mapCenter, setMapCenter] = useState(RPTU_COORDS);
   const [routeInfo, setRouteInfo] = useState(null);
   const [activeCountries, setActiveCountries] = useState([]);
+
+  const basemapQuery = useQuery({
+    queryKey: ['mapBasemap'],
+    queryFn: fetchMapBasemap,
+    staleTime: Infinity,
+  });
+  const tileUrl = basemapQuery.data?.tileUrl || LIGHT_TILE_URL;
 
   const gpiQuery = useQuery({
     queryKey: ['gpi_data'],
@@ -204,7 +212,10 @@ const LocalizationView = ({ selectedSupplier, onClose }) => {
               style={{ height: '100%', width: '100%', background: '#0f172a' }}
             >
               <ChangeView center={mapCenter} />
-              <TileLayer url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png" />
+              <TileLayer
+                url={tileUrl}
+                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+              />
               
               {worldData && (
                 <GeoJSON 

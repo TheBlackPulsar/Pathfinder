@@ -158,6 +158,21 @@ const TONE_TEXT = {
   neutral: 'text-slate-200',
 };
 
+/** The supplier columns trade places, so a helpful change toward the old right column now points the other way. */
+function oppositeTone(tone) {
+  if (tone === 'helps') return 'hurts';
+  if (tone === 'hurts') return 'helps';
+  return tone;
+}
+
+/** Flip a signed delta so it still reads as the right column minus the left. */
+function flipSignedChange(change) {
+  if (typeof change !== 'string' || change.length === 0) return change;
+  if (change.startsWith('+')) return `−${change.slice(1)}`;
+  if (change.startsWith('−') || change.startsWith('-')) return `+${change.slice(1)}`;
+  return change;
+}
+
 /** Comparison table for What-if deltas between two suppliers. */
 export function DeltaTable({ rows, currentLabel = 'Now', alternativeLabel = 'Alternative' }) {
   if (!rows?.length) return null;
@@ -170,12 +185,12 @@ export function DeltaTable({ rows, currentLabel = 'Now', alternativeLabel = 'Alt
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[36rem] border-separate border-spacing-0 text-left text-sm">
-        <caption className="sr-only">What changes between the current supplier and the alternative</caption>
+        <caption className="sr-only">What changes between the two suppliers</caption>
         <thead>
           <tr className="text-slate-400">
             <th scope="col" className="px-3 py-2 font-medium">What changes</th>
-            <th scope="col" className="px-3 py-2 font-medium">{currentLabel}</th>
             <th scope="col" className="px-3 py-2 font-medium">{alternativeLabel}</th>
+            <th scope="col" className="px-3 py-2 font-medium">{currentLabel}</th>
             <th scope="col" className="px-3 py-2 font-medium">Difference</th>
           </tr>
         </thead>
@@ -192,10 +207,10 @@ export function DeltaTable({ rows, currentLabel = 'Now', alternativeLabel = 'Alt
               {group.rows.map((row) => (
                 <tr key={`${group.name}-${row.label}`} className="border-t border-white/5">
                   <th scope="row" className="px-3 py-2 font-medium text-white">{row.label}</th>
-                  <td className={`px-3 py-2 ${row.tone === 'hurts' ? 'font-semibold text-emerald-300' : 'text-slate-300'}`}>{row.current}</td>
                   <td className={`px-3 py-2 ${row.tone === 'helps' ? 'font-semibold text-emerald-300' : 'text-slate-300'}`}>{row.alternative}</td>
-                  <td className={`px-3 py-2 font-semibold ${TONE_TEXT[row.tone] || TONE_TEXT.neutral}`}>
-                    {row.change}
+                  <td className={`px-3 py-2 ${row.tone === 'hurts' ? 'font-semibold text-emerald-300' : 'text-slate-300'}`}>{row.current}</td>
+                  <td className={`px-3 py-2 font-semibold ${TONE_TEXT[oppositeTone(row.tone)] || TONE_TEXT.neutral}`}>
+                    {flipSignedChange(row.change)}
                   </td>
                 </tr>
               ))}

@@ -4,10 +4,12 @@ import {
   buildGuideChain,
   explainBundleCacheKey,
   fetchAnalysisData,
+  fetchConfusionMatrix,
   fetchExplainAnchors,
   fetchExplainLocal,
   fetchExplainShap,
   fetchFeatureImportance,
+  fetchGpiData,
   fetchGuideGlobal,
   fetchGuideLocal,
   guideLocalCacheKey,
@@ -128,8 +130,9 @@ async function prefetchGuideResults(queryClient, { partIds, getGuideTarget, sign
 }
 
 /**
- * Warm Insights and Explain caches while the UI is idle.
- * Order: Insights → SHAP → local tree → Anchors (slowest) → guide pages.
+ * Warm the views people open first, then the remaining explanations.
+ * Order: My Chain and Decision Patterns, confusion matrices, the default
+ * Decision Logic row, the other candidates, ALE curves, then GPI.
  * Scout only: judge explanations are too expensive for background work.
  * @param {object} options
  * @param {import('@tanstack/react-query').QueryClient} options.queryClient
@@ -160,6 +163,104 @@ export async function runSupplyChainIdlePrecache({
   );
 }
 
+const EXPLAIN_FETCHERS = {
+  shap: fetchExplainShap,
+  local: fetchExplainLocal,
+  anchors: fetchExplainAnchors,
+};
+
+async function prefetchWhenIdle(queryClient, signal, getExtraBusy, queryKey, queryFn, staleTime) {
+  await prefetchQuerySafe(
+    queryClient,
+    { getExtraBusy, queryKey, queryFn, staleTime },
+    signal,
+  );
+}
+
+async function prefetchExplainKinds(queryClient, signal, getExtraBusy, candidate) {
+  const partId = candidate.part_id || 1;
+  const body = { ...candidate };
+  const modelType = 'scout';
+  const cacheKey = explainBundleCacheKey(modelType, partId, body);
+  for (const kind of ['shap', 'local', 'anchors']) {
+    if (signal.aborted) return;
+    await yieldToBrowser();
+    await prefetchWhenIdle(
+      queryClient,
+      signal,
+      getExtraBusy,
+      ['explain', kind, modelType, partId, cacheKey],
+      () => EXPLAIN_FETCHERS[kind](body, modelType, partId),
+      STALE_EXPLAIN,
+    );
+  }
+}
+
+async function prefetchConfusionMatrices(queryClient, signal, getExtraBusy, partIds) {
+  for (const partId of partIds) {
+    await prefetchWhenIdle(
+      queryClient,
+      signal,
+      getExtraBusy,
+      ['confusion_matrix', 'scout', partId],
+      () => fetchConfusionMatrix('scout', partId),
+      STALE_INSIGHTS,
+    );
+    if (signal.aborted) return;
+  }
+  await prefetchWhenIdle(
+    queryClient,
+    signal,
+    getExtraBusy,
+    ['confusion_matrix', 'judge', 'judge'],
+    () => fetchConfusionMatrix('judge'),
+    STALE_INSIGHTS,
+  );
+}
+
+async function prefetchScoutExplanations(queryClient, signal, getExtraBusy, flatCandidates) {
+  // Decision Logic opens on part 1's first supplier, so that row is warmed before the other 24.
+  const defaultRow = flatCandidates.find((row) => Number(row.part_id) === 1) || flatCandidates[0];
+  if (defaultRow) {
+    await prefetchExplainKinds(queryClient, signal, getExtraBusy, defaultRow);
+  }
+  if (signal.aborted) return;
+  for (const candidate of flatCandidates) {
+    if (candidate === defaultRow) continue;
+    await prefetchExplainKinds(queryClient, signal, getExtraBusy, candidate);
+    if (signal.aborted) return;
+  }
+}
+
+async function prefetchScoutFeatureEffects(queryClient, signal, getExtraBusy, partIds) {
+  // Scout only: judge ALE would saturate the API during idle time.
+  for (const partId of partIds) {
+    await prefetchWhenIdle(
+      queryClient,
+      signal,
+      getExtraBusy,
+      ['feature_importance', 'scout', partId],
+      () => fetchFeatureImportance('scout', partId),
+      STALE_INSIGHTS,
+    );
+    if (signal.aborted) return;
+    const importance = queryClient.getQueryData(['feature_importance', 'scout', partId]);
+    const featureNames = importance && typeof importance === 'object' ? Object.keys(importance) : [];
+    for (const name of featureNames) {
+      await yieldToBrowser();
+      await prefetchWhenIdle(
+        queryClient,
+        signal,
+        getExtraBusy,
+        ['analysis_data', name, 'scout', partId],
+        () => fetchAnalysisData(name, 'scout', partId),
+        STALE_INSIGHTS,
+      );
+      if (signal.aborted) return;
+    }
+  }
+}
+
 async function runSupplyChainIdlePrecacheBody({
   queryClient,
   partIds,
@@ -168,97 +269,36 @@ async function runSupplyChainIdlePrecacheBody({
   getExtraBusy,
   getGuideTarget,
 }) {
-  const wrap = (opts) => ({ ...opts, getExtraBusy });
+  const firstPartId = partIds[0];
+  await prefetchGuideResults(queryClient, {
+    partIds: firstPartId == null ? [] : [firstPartId],
+    getGuideTarget,
+    signal,
+    getExtraBusy,
+  });
+  if (signal.aborted) return;
 
-  for (const partId of partIds) {
-    await prefetchQuerySafe(
-      queryClient,
-      wrap({
-        queryKey: ['feature_importance', 'scout', partId],
-        queryFn: () => fetchFeatureImportance('scout', partId),
-        staleTime: STALE_INSIGHTS,
-      }),
+  await prefetchConfusionMatrices(queryClient, signal, getExtraBusy, partIds);
+  if (signal.aborted) return;
+
+  await prefetchScoutExplanations(queryClient, signal, getExtraBusy, flatCandidates);
+  if (signal.aborted) return;
+
+  await prefetchScoutFeatureEffects(queryClient, signal, getExtraBusy, partIds);
+  if (signal.aborted) return;
+
+  const laterParts = partIds.filter((partId) => partId !== firstPartId);
+  if (laterParts.length > 0) {
+    await prefetchGuideResults(queryClient, {
+      partIds: laterParts,
+      getGuideTarget,
       signal,
-    );
-    if (signal.aborted) return;
-    const imp = queryClient.getQueryData(['feature_importance', 'scout', partId]);
-    const featureNames = imp && typeof imp === 'object' ? Object.keys(imp) : [];
-    for (const name of featureNames) {
-      await yieldToBrowser();
-      await prefetchQuerySafe(
-        queryClient,
-        wrap({
-          queryKey: ['analysis_data', name, 'scout', partId],
-          queryFn: () => fetchAnalysisData(name, 'scout', partId),
-          staleTime: STALE_INSIGHTS,
-        }),
-        signal,
-      );
-      if (signal.aborted) return;
-    }
+      getExtraBusy,
+    });
   }
+  if (signal.aborted) return;
 
-  // Scout only: judge SHAP/ALE would saturate the API during idle time.
-  const models = ['scout'];
-  for (const cand of flatCandidates) {
-    if (signal.aborted) return;
-    const partId = cand.part_id || 1;
-    const body = { ...cand };
-    for (const modelType of models) {
-      const mk = explainBundleCacheKey(modelType, partId, body);
-      await yieldToBrowser();
-      await prefetchQuerySafe(
-        queryClient,
-        wrap({
-          queryKey: ['explain', 'shap', modelType, partId, mk],
-          queryFn: () => fetchExplainShap(body, modelType, partId),
-          staleTime: STALE_EXPLAIN,
-        }),
-        signal,
-      );
-    }
-  }
-
-  for (const cand of flatCandidates) {
-    if (signal.aborted) return;
-    const partId = cand.part_id || 1;
-    const body = { ...cand };
-    for (const modelType of models) {
-      const mk = explainBundleCacheKey(modelType, partId, body);
-      await yieldToBrowser();
-      await prefetchQuerySafe(
-        queryClient,
-        wrap({
-          queryKey: ['explain', 'local', modelType, partId, mk],
-          queryFn: () => fetchExplainLocal(body, modelType, partId),
-          staleTime: STALE_EXPLAIN,
-        }),
-        signal,
-      );
-    }
-  }
-
-  // Anchors last: slowest endpoint and only needed for dashboard candidates.
-  for (const cand of flatCandidates) {
-    if (signal.aborted) return;
-    const partId = cand.part_id || 1;
-    const body = { ...cand };
-    for (const modelType of models) {
-      const mk = explainBundleCacheKey(modelType, partId, body);
-      await yieldToBrowser();
-      await prefetchQuerySafe(
-        queryClient,
-        wrap({
-          queryKey: ['explain', 'anchors', modelType, partId, mk],
-          queryFn: () => fetchExplainAnchors(body, modelType, partId),
-          staleTime: STALE_EXPLAIN,
-        }),
-        signal,
-      );
-    }
-  }
-
-  await prefetchGuideResults(queryClient, { partIds, getGuideTarget, signal, getExtraBusy });
+  await prefetchWhenIdle(queryClient, signal, getExtraBusy, ['gpi_data'], fetchGpiData, Infinity);
 }
 
 /**

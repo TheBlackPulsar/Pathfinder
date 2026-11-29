@@ -3,7 +3,17 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Body
 from app.core.supply_chain.data_generation import run_data_generation
 from app.core.supply_chain.bootstrap import ensure_runtime_artifacts
 from app.core.supply_chain import SupplyChainAI
+from app.core.supply_chain.map_basemap import basemap_tile_url
 from app.core.supply_chain.paths import supply_chain_paths
+from app.core.supply_chain.runtime_cache import (
+    clear_runtime_caches,
+    file_mtime,
+    load_csv_frame,
+    model_generation,
+    remember,
+    remember_copy,
+    settings_mtime,
+)
 
 import pandas as pd
 import os
@@ -22,6 +32,7 @@ _APP_PATHS = supply_chain_paths()
 DATA_FILE = _APP_PATHS["data_path"]
 SETTINGS_FILE = _APP_PATHS["settings_path"]
 SETTINGS_DEFAULT_FILE = _APP_PATHS["settings_default_path"]
+SETTINGS_LOCAL_FILE = _APP_PATHS["settings_local_path"]
 # FastAPI runs sync routes in a thread pool, so training writes progress while polling reads it.
 _progress_lock = threading.Lock()
 _operation_progress = {
@@ -74,6 +85,7 @@ def train_route():
             progress_callback=lambda p, m: _set_operation_progress("train", "running", p, m)
         )
         _set_operation_progress("train", "completed", 100, "Training completed")
+        clear_runtime_caches()
         return {"status": "success", "message": msg}
     except Exception as e:
         _set_operation_progress("train", "error", 100, f"Training failed: {str(e)}")
@@ -85,7 +97,7 @@ def optimize_route():
 
     See ``evaluation.optimize_candidates`` for the result shape.
     """
-    df = pd.read_csv(DATA_FILE)
+    df = load_csv_frame(DATA_FILE)
     all_part_ids = sorted(df['part_id'].unique().tolist())
     
     candidates_map = {part_id: get_stable_top_5(part_id, df, ai) for part_id in all_part_ids}
@@ -127,6 +139,7 @@ def generate_data():
             progress_callback=lambda p, m: _set_operation_progress("generate_data", "running", p, m)
         )
         _set_operation_progress("generate_data", "completed", 100, "Dataset generation completed")
+        clear_runtime_caches()
         return {"status": "success", "message": msg}
     except Exception as e:
         _set_operation_progress("generate_data", "error", 100, f"Data generation failed: {str(e)}")
@@ -236,7 +249,63 @@ def anchor_explanation_route(data: dict, model_type: str = "scout", part_id: int
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
     
-def get_stable_top_5(part_id, df, ai_model, quantity=None):
+def _compliant_part_frame(part_id: int, df: pd.DataFrame, ai_model: SupplyChainAI) -> pd.DataFrame:
+    part_df = df[df["part_id"] == part_id].copy()
+    if part_df.empty:
+        return part_df
+    # Compliance is a hard gate, so non-compliant suppliers are removed before ranking.
+    return part_df[part_df.apply(ai_model.is_compliant, axis=1)]
+
+
+def _with_effective_total_cost(
+    part_df: pd.DataFrame,
+    ai_model: SupplyChainAI,
+    quantity: int | float | None,
+) -> pd.DataFrame:
+    eff_costs = []
+    for _, row in part_df.iterrows():
+        cost = ai_model._calculate_effective_costs(pd.DataFrame([row]), order_quantity=quantity)
+        eff_costs.append(cost)
+    part_df['effective_total_cost'] = eff_costs
+    return part_df
+
+
+def _with_scout_score(part_df: pd.DataFrame, part_id: int, ai_model: SupplyChainAI) -> pd.DataFrame:
+    part_df_prepared = ai_model._prepare_scout_features(part_df)
+    model = ai_model.scout_models.get(int(part_id))
+    if model:
+        feature_frame = part_df_prepared[ai_model.scout_features]
+        part_df['scout_score'] = model.predict_proba(feature_frame)[:, 1]
+    else:
+        part_df['scout_score'] = 0.0
+    return part_df
+
+
+def _rank_top_suppliers(
+    part_id: int,
+    df: pd.DataFrame,
+    ai_model: SupplyChainAI,
+    quantity: int | float | None,
+) -> list[dict]:
+    part_df = _compliant_part_frame(part_id, df, ai_model)
+    if part_df.empty:
+        return []
+
+    resolved_quantity = quantity if quantity is not None else ai_model._get_quantity_for_part(part_id)
+    part_df = _with_effective_total_cost(part_df, ai_model, resolved_quantity)
+    part_df = _with_scout_score(part_df, part_id, ai_model)
+    return part_df.sort_values(
+        by=['scout_score', 'effective_total_cost'],
+        ascending=[False, True]
+    ).head(5).to_dict(orient='records')
+
+
+def get_stable_top_5(
+    part_id: int,
+    df: pd.DataFrame,
+    ai_model: SupplyChainAI,
+    quantity: int | float | None = None,
+) -> list[dict]:
     """Return the five best compliant suppliers of one part.
 
     Args:
@@ -249,50 +318,12 @@ def get_stable_top_5(part_id, df, ai_model, quantity=None):
     Returns:
         Up to five supplier dicts with ``scout_score`` and
         ``effective_total_cost`` added, sorted by score and then by lower cost.
-        Empty if the part has no compliant suppliers.
+        Empty if the part has no compliant suppliers. Repeated calls with the
+        same dataset, settings and models reuse the ranking.
     """
-    part_df = _compliant_part_frame(part_id, df, ai_model)
-    if part_df.empty:
-        return []
-
-    if quantity is None:
-        quantity = ai_model._get_quantity_for_part(part_id)
-
-    part_df = _with_effective_total_cost(part_df, ai_model, quantity)
-    part_df = _with_scout_score(part_df, part_id, ai_model)
-    
-    return part_df.sort_values(
-        by=['scout_score', 'effective_total_cost'], 
-        ascending=[False, True]
-    ).head(5).to_dict(orient='records')
-
-
-def _compliant_part_frame(part_id, df, ai_model):
-    part_df = df[df["part_id"] == part_id].copy()
-    if part_df.empty:
-        return part_df
-    # Compliance is a hard gate, so non-compliant suppliers are removed before ranking.
-    return part_df[part_df.apply(ai_model.is_compliant, axis=1)]
-
-
-def _with_effective_total_cost(part_df, ai_model, quantity):
-    eff_costs = []
-    for _, row in part_df.iterrows():
-        c = ai_model._calculate_effective_costs(pd.DataFrame([row]), order_quantity=quantity)
-        eff_costs.append(c)
-    part_df['effective_total_cost'] = eff_costs
-    return part_df
-
-
-def _with_scout_score(part_df, part_id, ai_model):
-    part_df_prepared = ai_model._prepare_scout_features(part_df)
-    model = ai_model.scout_models.get(int(part_id))
-    if model:
-        X = part_df_prepared[ai_model.scout_features]
-        part_df['scout_score'] = model.predict_proba(X)[:, 1]
-    else:
-        part_df['scout_score'] = 0.0
-    return part_df
+    # Optimize and the five proposal routes run together and would each rank the part.
+    cache_key = ("top5", file_mtime(DATA_FILE), settings_mtime(), model_generation(), int(part_id), quantity)
+    return remember_copy(cache_key, lambda: _rank_top_suppliers(part_id, df, ai_model, quantity))
 
 @router.post("/upload_csv")
 async def upload_csv(file: UploadFile = File(...)):
@@ -305,6 +336,7 @@ async def upload_csv(file: UploadFile = File(...)):
     try:
         with open(target_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
+        clear_runtime_caches()
         return {"status": "success", "message": f"Datei erfolgreich nach {target_path} kopiert."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Upload fehlgeschlagen: {str(e)}")
@@ -346,7 +378,7 @@ def update_settings(payload: dict = Body(...)):
     
     with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
         f.write(raw_content)
-        
+    clear_runtime_caches()
     return {"status": "success"}
     
 @router.get("/settings/defaults")
@@ -357,7 +389,7 @@ def get_default_settings():
 @router.get("/proposals/{part_id}")
 def get_proposals(part_id: int):
     """Return the top five compliant suppliers of one part for the dashboard."""
-    df = pd.read_csv(DATA_FILE)
+    df = load_csv_frame(DATA_FILE)
     return {"part_id": part_id, "proposals": get_stable_top_5(part_id, df, ai)}
     
 @router.get("/feature_importance")
@@ -399,7 +431,7 @@ def analysis_data_route(feature_name: str, model_type: str = "scout", part_id: i
 def confusion_route(model_type: str = "scout", part_id: int = 1):
     """Return the test-set confusion matrix of a scout or the judge from ``metrics.pkl``."""
     metrics_path = os.path.join(_APP_PATHS["model_dir"], "metrics.pkl")
-    metrics = joblib.load(metrics_path)
+    metrics = remember(("metrics", metrics_path, file_mtime(metrics_path)), lambda: joblib.load(metrics_path))
 
     if model_type == "scout":
         # Older metrics files stored a single scout matrix under part 1.
@@ -424,6 +456,7 @@ def reset_settings():
             raise HTTPException(status_code=404, detail="Default settings file not found")
         
         shutil.copy2(SETTINGS_DEFAULT_FILE, SETTINGS_FILE)
+        clear_runtime_caches()
 
         with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
             raw_content = f.read()
@@ -470,7 +503,7 @@ def sample_data_route(model_type: str = "scout"):
         if not os.path.exists(DATA_FILE):
             raise HTTPException(status_code=404, detail="Datenbasis fehlt.")
 
-        df_all = pd.read_csv(DATA_FILE)
+        df_all = load_csv_frame(DATA_FILE)
         if model_type == "scout":
             return _sample_scout_row(df_all)
         if model_type == "judge":
@@ -480,6 +513,15 @@ def sample_data_route(model_type: str = "scout"):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     
+@router.get("/map/basemap")
+def map_basemap_route():
+    """Return the light CARTO tile template for the route map.
+
+    The key is resolved outside the settings editor text, so saving settings
+    does not copy a local development key into ``settings.yaml``.
+    """
+    return {"tileUrl": basemap_tile_url(SETTINGS_FILE, SETTINGS_LOCAL_FILE)}
+
 @router.get("/gpi_data")
 def get_gpi_data():
     """Return the Global Peace Index score and ISO3 code per country name.
@@ -493,7 +535,10 @@ def get_gpi_data():
         raise HTTPException(status_code=404, detail="GPI CSV Datei nicht gefunden")
     
     try:
-        df = pd.read_csv(csv_file, usecols=['Country', 'Overall Scores', 'iso3c'])
+        df = remember(
+            ("gpi-frame", csv_file, file_mtime(csv_file)),
+            lambda: pd.read_csv(csv_file, usecols=['Country', 'Overall Scores', 'iso3c']),
+        )
         # The map GeoJSON uses shortened country names that do not match the GPI names.
         name_mapping = {
             "United States of America": "United States",

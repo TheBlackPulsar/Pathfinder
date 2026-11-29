@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from typing import Callable
 
@@ -10,26 +9,47 @@ import numpy as np
 import pandas as pd
 from alibi.explainers import AnchorTabular
 
+from app.core.supply_chain.runtime_cache import (
+    anchor_explain,
+    anchor_fit,
+    file_mtime,
+    load_prepared_frame,
+    model_generation,
+    remember,
+    settings_mtime,
+)
+
 def _get_representative_background(data_path: str, model_type: str, part_id: int, prepare_scout_fn, n_samples: int = 200):
-    if not os.path.exists(data_path):
+    prepared = load_prepared_frame(data_path, prepare_scout_fn)
+    if prepared is None:
         return None
+    token = (
+        "anchor-sample",
+        data_path,
+        file_mtime(data_path),
+        settings_mtime(),
+        model_type,
+        int(part_id),
+        int(n_samples),
+    )
 
-    df = pd.read_csv(data_path)
-    df = prepare_scout_fn(df)
-
-    if model_type == "scout":
-        df_subset = df[df["part_id"] == int(part_id)]
-        if df_subset.empty:
+    def sample():
+        df = prepared
+        if model_type == "scout":
+            df_subset = df[df["part_id"] == int(part_id)]
+            if df_subset.empty:
+                df_subset = df
+        else:
             df_subset = df
-    else:
-        df_subset = df
 
-    if df_subset.empty:
-        return None
+        if df_subset.empty:
+            return None
 
-    if len(df_subset) > n_samples:
-        return df_subset.sample(n_samples, random_state=42)
-    return df_subset
+        if len(df_subset) > n_samples:
+            return df_subset.sample(n_samples, random_state=42)
+        return df_subset
+
+    return remember(token, sample)
 
 
 def _format_anchor_response(explanation, prob):
@@ -58,6 +78,28 @@ def _format_anchor_response(explanation, prob):
         "coverage": round(float(coverage), 4) if coverage is not None else None,
         "anchors": anchors,
     }
+
+
+def _anchor_fit_key(data_path: str, model_type: str, part_id: int) -> tuple:
+    # The sample and the fit depend only on the dataset and the current model.
+    # The explanation itself stays uncached because each call draws a new rule.
+    return (
+        "anchor-fit",
+        model_generation(),
+        model_type,
+        int(part_id),
+        file_mtime(data_path),
+        settings_mtime(),
+    )
+
+
+def _fit_anchor_explainer(fit_key: tuple, predict_fn, features: list[str], data_values: np.ndarray):
+    def build_fit():
+        fitted = AnchorTabular(predict_fn, feature_names=features, dtype="float32")
+        fitted.fit(data_values)
+        return fitted
+
+    return anchor_fit(fit_key, build_fit)
 
 
 def get_anchor_explanation(
@@ -133,13 +175,11 @@ def get_anchor_explanation(
             return (probs >= 0.5).astype(int)
         return np.array(model.predict(df_frame)).astype(int).flatten()
 
-    explainer = AnchorTabular(predict_fn, feature_names=features, dtype="float32")
     data_values = bg_data[features].values.astype("float32")
-    explainer.fit(data_values)
-
+    fit_key = _anchor_fit_key(data_path, model_type, part_id)
+    explainer = _fit_anchor_explainer(fit_key, predict_fn, features, data_values)
     x_instance = prepared_df[features].values.astype("float32")
-
-    exp = explainer.explain(x_instance[0], threshold=0.70)
+    exp = anchor_explain(fit_key, explainer, x_instance[0], 0.70)
 
     if model_type == "scout":
         temp_df = prepared_df[features].copy()

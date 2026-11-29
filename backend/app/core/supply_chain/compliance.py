@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import os
-
-import yaml
+from app.core.supply_chain.runtime_cache import load_yaml_mapping
 
 
 def get_effective_rules(part_id: int, settings_path: str) -> dict:
@@ -18,12 +16,7 @@ def get_effective_rules(part_id: int, settings_path: str) -> dict:
         Returns an empty dict when the file is missing, empty, or unreadable.
     """
     try:
-        if not os.path.exists(settings_path):
-            return {}
-
-        with open(settings_path, "r", encoding="utf-8") as handle:
-            data = yaml.safe_load(handle)
-
+        data = load_yaml_mapping(settings_path)
         if not data:
             return {}
 

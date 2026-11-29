@@ -59,6 +59,10 @@ compliance_rules:
       max_co2: 999999.0         # Default 999999.0
       max_lead_time: 999        # Default 999
 
+# Kartenhintergrund
+map:
+  carto_api_key: ""    # Default ""
+
 # Wirtschaftliche Gewichtung
 economic_weights:
   price_importance: 0.4       # Gewichtung des Preises im Score (0.0 - 1.0)

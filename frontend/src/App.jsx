@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   Activity, Binary, ChevronDown, ChevronRight, Compass, LayoutDashboard, Lightbulb, Settings,
 } from 'lucide-react';
 
-import ModelInsightsView from './components/ModelInsightsView';
-import DecisionLogicView from './components/DecisionLogicView';
 import ChoiceGuideView from './components/ChoiceGuideView';
 import SystemGuideView from './components/SystemGuideView';
 import SettingsView from './components/SettingsView';
-import LocalizationView from './components/LocalizationView';
+
+const ModelInsightsView = lazy(() => import('./components/ModelInsightsView'));
+const DecisionLogicView = lazy(() => import('./components/DecisionLogicView'));
+const LocalizationView = lazy(() => import('./components/LocalizationView'));
 import ChainEditorDrawer from './components/ChainEditorDrawer';
 import DashboardView from './components/dashboard/DashboardView';
 import { useCardCoords } from './hooks/useCardCoords';
@@ -142,6 +143,7 @@ const App = () => {
 
       <main className={`grow transition-all duration-300 relative ${isSidebarExpanded ? 'ml-64' : 'ml-20'}`}>
         <div className="p-12 max-w-400 mx-auto">
+          <Suspense fallback={<div className="p-8 text-sm text-slate-400">Loading view…</div>}>
           {activeTab === 'dashboard' && (
             localizationSelection ? (
               <LocalizationView
@@ -242,6 +244,7 @@ const App = () => {
               handleReset={settings.handleReset}
             />
           )}
+          </Suspense>
         </div>
       </main>
     </div>
