@@ -181,6 +181,18 @@ Created locally and listed in `.gitignore`:
 
 Tracked reference data: `backend/supplier_name.csv`, `backend/global_peace_index_2023.csv`, `backend/worldcities/`, and `backend/app/core/settings_default.yaml`.
 
+## Sources
+
+These outside datasets and the icon set are part of the prototype.
+
+| Used for | Source |
+| :--- | :--- |
+| Country shapes on the route map (`frontend/public/ne_50m_admin_0_countries.json`) | [Natural Earth](https://www.naturalearthdata.com/) |
+| City coordinates when the synthetic dataset is generated (`backend/worldcities/`) | [Simplemaps World Cities](https://simplemaps.com/data/world-cities), Basic database, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Supplier names in that generated dataset (`backend/supplier_name.csv`) | [Leireg](https://www.leireg.de/de/) |
+| Country risk coloring and the peace-index column (`backend/global_peace_index_2023.csv`) | [Vision of Humanity, Global Peace Index 2023](https://www.visionofhumanity.org/) |
+| Interface icons | [Lucide](https://lucide.dev/icons/) |
+
 ## How the recommendation works
 
 * **Scout (one model per part).** A Random Forest scores listed suppliers after the compliance rules filter them. The dashboard keeps the top five, ranked with the model score and the effective cost (including volume discounts).
